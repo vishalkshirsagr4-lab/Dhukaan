@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   verify-and-build:
@@ -36,8 +36,7 @@ jobs:
           channel: stable
           cache: true
 
-      # The starter repository does not commit generated platform folders.
-      # Generate Android project files on the runner without replacing lib/ or pubspec.yaml.
+      # The Android platform folder is generated on the runner for this starter.
       - name: Generate Android platform
         run: flutter create --platforms=android --org in.dhukaan .
 
