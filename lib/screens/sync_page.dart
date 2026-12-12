@@ -121,8 +121,12 @@ class _SyncPageState extends State<SyncPage> {
 
   Future<void> signOut() async {
     await SyncService.instance.signOut();
-    await refresh();
-    message('Signed out on this device.');
+    if (!mounted) return;
+    setState(() {
+      authenticated = false;
+      pending = [];
+      conflicts = [];
+    });
   }
 
   Future<void> runSync() async {
