@@ -57,13 +57,13 @@ async function route(request, env) {
   if(request.method==="GET" && url.pathname==="/health") { const client=db(env); try { await client.execute("SELECT 1"); return json({ok:true,database:true,service:"dhukaan-api",protocol_version:1}); } finally { client.close(); } }
   if(request.method==="POST" && url.pathname==="/auth/register") {
     const input=await body(request,16_000);
-    const name=String(input.name||"").trim().replace(/\\s+/g," ");
-    const mobile=String(input.mobile||"").replace(/[^0-9]/g,"").replace(/^91(?=\\d{10}$)/,"");
+    const name=String(input.name||"").trim().replace(/\s+/g," ");
+    const mobile=String(input.mobile||"").replace(/[^0-9]/g,"").replace(/^91(?=\d{10}$)/,"");
     const rawEmail=String(input.email||"").trim().toLowerCase();
     const password=String(input.password||"");
     if(name.length<2 || name.length>80) return json({error:"Enter a name between 2 and 80 characters."},400);
-    if(!/^\\d{10}$/.test(mobile)) return json({error:"Enter a valid 10-digit mobile number."},400);
-    if(rawEmail && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(rawEmail)) return json({error:"Enter a valid email address or leave it empty."},400);
+    if(!/^\d{10}$/.test(mobile)) return json({error:"Enter a valid 10-digit mobile number."},400);
+    if(rawEmail && !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(rawEmail)) return json({error:"Enter a valid email address or leave it empty."},400);
     if(password.length<10 || password.length>128) return json({error:"Password must be 10–128 characters."},400);
     const storedEmail=rawEmail || ("noemail+"+mobile+"@accounts.dhukaan.invalid");
     const client=db(env), salt=b64(crypto.getRandomValues(new Uint8Array(16))), hash=await passwordHash(password,salt);
@@ -81,9 +81,9 @@ async function route(request, env) {
   }
   if(request.method==="POST" && url.pathname==="/auth/login") {
     const input=await body(request,16_000);
-    const mobile=String(input.mobile||"").replace(/[^0-9]/g,"").replace(/^91(?=\\d{10}$)/,"");
+    const mobile=String(input.mobile||"").replace(/[^0-9]/g,"").replace(/^91(?=\d{10}$)/,"");
     const password=String(input.password||"");
-    if(!/^\\d{10}$/.test(mobile) || password.length<1 || password.length>128) return json({error:"Enter your registered 10-digit mobile number and password."},400);
+    if(!/^\d{10}$/.test(mobile) || password.length<1 || password.length>128) return json({error:"Enter your registered 10-digit mobile number and password."},400);
     const client=db(env);
     try {
       const result=await client.execute({sql:"SELECT id,name,mobile,email,has_email,password_salt,password_hash FROM merchants WHERE mobile=?",args:[mobile]});
