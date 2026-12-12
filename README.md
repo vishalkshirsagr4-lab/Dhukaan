@@ -2,7 +2,7 @@
 
 **Offline-first merchant credit ledger, inventory and billing app (Flutter).**
 
-Android-first Flutter app with SQLite local persistence. Core customer, Khata, inventory, billing, reports, reminders, audit and sync-client screens are being developed on `main`.
+Android-first Flutter app with SQLite local persistence. Core customer, Khata, inventory, billing, reports, reminders, audit and sync screens are available on `main`.
 
 ## Implemented in the Flutter client
 
@@ -39,7 +39,7 @@ GitHub Actions runs Flutter analysis and tests on pushes to `main` and pull requ
 - Local database: `dhukaan.db`.
 - Monetary values are stored as integer paise.
 - Customer balance is derived from append-only ledger entries, not stored as a mutable balance field.
-- Customer phone numbers are currently stored as plain text locally; encryption and authentication are not yet implemented. Do not use real customer data until those protections are added.
+- Customer phone numbers are currently stored as plain text in local SQLite. The API authenticates merchant sessions, but local database encryption and field-level privacy protections are not yet implemented. Avoid storing sensitive customer details until those protections are added.
 - Android platform runner should be built and tested using the target Flutter SDK before producing a release APK.
 
 ## Branch policy
