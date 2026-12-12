@@ -95,6 +95,36 @@ async function route(request, env) {
     finally { tx.close(); client.close(); }
     return json({accepted,conflicts});
   }
+  if(request.method==="POST" && url.pathname==="/backup/snapshot") {
+    const identity=await authenticate(request,env);
+    if(!identity) return json({error:"Sign in required."},401);
+    const input=await body(request,6_000_000);
+    const ciphertext=String(input.ciphertext||"");
+    const nonce=String(input.nonce||"");
+    if(input.format_version!==1 || !/^[A-Za-z0-9_-]{16,5500000}$/.test(ciphertext) || !/^[A-Za-z0-9_-]{16,64}$/.test(nonce)) {
+      return json({error:"Expected a version-1 encrypted snapshot envelope."},400);
+    }
+    const client=db(env);
+    try {
+      const now=new Date().toISOString();
+      await client.execute({
+        sql:"INSERT INTO merchant_snapshots(merchant_id,format_version,ciphertext,nonce,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(merchant_id) DO UPDATE SET format_version=excluded.format_version,ciphertext=excluded.ciphertext,nonce=excluded.nonce,updated_at=excluded.updated_at",
+        args:[identity.sub,1,ciphertext,nonce,now]
+      });
+      return json({saved:true,updated_at:now,format_version:1});
+    } finally { client.close(); }
+  }
+  if(request.method==="GET" && url.pathname==="/backup/snapshot") {
+    const identity=await authenticate(request,env);
+    if(!identity) return json({error:"Sign in required."},401);
+    const client=db(env);
+    try {
+      const result=await client.execute({sql:"SELECT format_version,ciphertext,nonce,updated_at FROM merchant_snapshots WHERE merchant_id=?",args:[identity.sub]});
+      if(!result.rows.length) return json({snapshot:null});
+      const row=result.rows[0];
+      return json({snapshot:{format_version:Number(row.format_version),ciphertext:String(row.ciphertext),nonce:String(row.nonce),updated_at:String(row.updated_at)}});
+    } finally { client.close(); }
+  }
   if(request.method==="GET" && url.pathname==="/me") {
     const identity=await authenticate(request,env);
     if(!identity) return json({error:"Sign in required."},401);
