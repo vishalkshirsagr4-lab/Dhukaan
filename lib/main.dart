@@ -4,6 +4,8 @@ import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
 import 'screens/inventory_page.dart';
 import 'screens/billing_page.dart';
+import 'screens/audit_page.dart';
+import 'screens/reminders_page.dart';
 import 'screens/reports_page.dart';
 
 void main() {
@@ -91,6 +93,8 @@ class _DashboardPageState extends State<DashboardPage> {
       const InventoryPage(),
       const BillingPage(),
       const ReportsPage(),
+      const RemindersPage(),
+      const AuditPage(),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -123,6 +127,8 @@ class _DashboardPageState extends State<DashboardPage> {
                     NavigationRailDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: Text('Inventory')),
                     NavigationRailDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: Text('Billing')),
                     NavigationRailDestination(icon: Icon(Icons.insert_chart_outlined), selectedIcon: Icon(Icons.insert_chart), label: Text('Reports')),
+                    NavigationRailDestination(icon: Icon(Icons.message_outlined), selectedIcon: Icon(Icons.message), label: Text('Reminders')),
+                    NavigationRailDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: Text('Audit')),
                   ],
                 ),
                 Expanded(child: pages[_tab]),
@@ -138,6 +144,8 @@ class _DashboardPageState extends State<DashboardPage> {
           NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'Stock'),
           NavigationDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: 'Billing'),
           NavigationDestination(icon: Icon(Icons.insert_chart_outlined), selectedIcon: Icon(Icons.insert_chart), label: 'Reports'),
+          NavigationDestination(icon: Icon(Icons.message_outlined), selectedIcon: Icon(Icons.message), label: 'Remind'),
+          NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'Audit'),
         ],
       ),
     );
@@ -174,6 +182,8 @@ class _DashboardPageState extends State<DashboardPage> {
         _action(Icons.person_add_alt_1, 'Add customer', 'Create a customer account', () => setState(() => _tab = 1)),
         _action(Icons.add_card, 'Add khata entry', 'Record credit or payment', () => setState(() => _tab = 2)),
         _action(Icons.point_of_sale, 'Create bill', 'Sell products and update stock', () => setState(() => _tab = 4)),
+        _action(Icons.message_outlined, 'Payment reminders', 'Prepare editable customer messages', () => setState(() => _tab = 6)),
+        _action(Icons.history, 'Activity history', 'Review saved business actions', () => setState(() => _tab = 7)),
         const SizedBox(height: 20),
         const Card(child: Padding(
           padding: EdgeInsets.all(16),
