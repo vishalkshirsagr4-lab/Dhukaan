@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../data/local_database.dart';
@@ -153,6 +154,18 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
           'entity_id': id,
           'action': 'created',
           'details': 'Voice transcript saved',
+          'created_at': now,
+        });
+        await txn.insert('sync_queue', {
+          'operation_id': 'voice-note-$id-${DateTime.now().microsecondsSinceEpoch}',
+          'entity_type': 'voice_note',
+          'entity_id': '$id',
+          'operation': 'create',
+          'payload_json': jsonEncode({
+            'id': id,
+            'transcript': transcript,
+            'language_code': _selectedLocale!,
+          }),
           'created_at': now,
         });
       });

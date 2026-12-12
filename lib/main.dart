@@ -14,6 +14,7 @@ import 'screens/sync_page.dart';
 import 'screens/reports_page.dart';
 import 'data/sync_service.dart';
 import 'data/encrypted_backup_service.dart';
+import 'widgets/voice_assistant_card.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -62,11 +63,14 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _checkSession() async {
-    // Dhukaan requires an interactive sign-in on every fresh app launch.
-    // This clears only the saved authentication session; merchant-specific
-    // SQLite database files are not deleted or modified.
-    await SyncService.instance.signOut();
-    if (mounted) setState(() => _checking = false);
+    // Restore the saved session locally. This does not require internet, and
+    // refreshAuthState selects the matching merchant-scoped SQLite database.
+    // A missing/invalid local session returns the user to the sign-in screen.
+    try {
+      await SyncService.instance.refreshAuthState();
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   @override
@@ -142,9 +146,13 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (_cloudBackupPreparing || !await SyncService.instance.isAuthenticated) return;
     _cloudBackupPreparing = true;
     try {
+      // The mutation inbox provides idempotent receipt tracking. The encrypted
+      // snapshot below is the recoverable copy of the actual local tables.
+      // Both are best-effort: network failures never block offline work.
+      await SyncService.instance.syncNow();
       await EncryptedBackupService.instance.automaticBackupIfSafe();
     } catch (_) {
-      // A failed network backup never blocks local business operations.
+      // Keep local writes available; the Sync screen can show/retry failures.
     } finally {
       _cloudBackupPreparing = false;
     }
@@ -203,6 +211,11 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             onPressed: _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
+          IconButton(
+            tooltip: 'Sign out',
+            onPressed: _confirmSignOut,
+            icon: const Icon(Icons.logout_rounded),
+          ),
         ],
       ),
       body: _loading
@@ -252,6 +265,31 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
               ],
             ),
     );
+  }
+
+  Future<void> _confirmSignOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+          'You will need your mobile number and password to sign in again. Your saved shop records on this device will not be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await SyncService.instance.signOut();
+    }
   }
 
   Future<void> _openMore() async {
@@ -316,6 +354,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           const SizedBox(width: 12),
           Expanded(child: _stat("Today's credit", _money.format(_todaySales / 100), Icons.trending_up_rounded)),
         ]),
+        const SizedBox(height: 16),
+        VoiceAssistantCard(onOpenSection: (index) => setState(() => _tab = index)),
         const SizedBox(height: 20),
         const Text('Quick actions', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         const SizedBox(height: 10),

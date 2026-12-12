@@ -7,7 +7,7 @@
         </intent>
     </queries>
     <application
-        android:label="dhukaan"
+        android:label="Dhukaan"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
