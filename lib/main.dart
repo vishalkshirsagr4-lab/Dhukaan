@@ -280,8 +280,8 @@ class _CustomersPageState extends State<CustomersPage> {
       final now = DateTime.now().toUtc().toIso8601String();
       await db.transaction((txn) async {
         final id = await txn.insert('customers', {'name': name.text.trim(), 'phone': phone.text.trim(), 'created_at': now});
-        await txn.insert('audit_log', {'entity_type': 'customer', 'entity_id': id, 'action': 'created', 'details': 'Customer created', 'after_json': '{\"name\":\"${name.text.trim()}\"}', 'created_at': now});
-        await txn.insert('sync_queue', {'operation_id': 'customer-$id-${DateTime.now().microsecondsSinceEpoch}', 'entity_type': 'customer', 'entity_id': '$id', 'operation': 'create', 'payload_json': '{\"id\":$id,\"name\":${jsonEncode(name.text.trim())},\"phone\":${jsonEncode(phone.text.trim())}}', 'created_at': now});
+        await txn.insert('audit_log', {'entity_type': 'customer', 'entity_id': id, 'action': 'created', 'details': 'Customer created', 'after_json': jsonEncode({'name':name.text.trim()}), 'created_at': now});
+        await txn.insert('sync_queue', {'operation_id': 'customer-$id-${DateTime.now().microsecondsSinceEpoch}', 'entity_type': 'customer', 'entity_id': '$id', 'operation': 'create', 'payload_json': jsonEncode({'id':id,'name':name.text.trim(),'phone':phone.text.trim()}), 'created_at': now});
       });
       await _load();
       await widget.onChanged();
@@ -387,7 +387,7 @@ class _LedgerPageState extends State<LedgerPage> {
       final paise = (parsed * 100).round();
       await db.transaction((txn) async {
         final id = await txn.insert('ledger_entries', {'customer_id': customerId, 'type': type, 'amount_paise': paise, 'note': note.text.trim(), 'created_at': now});
-        await txn.insert('audit_log', {'entity_type': 'ledger_entry', 'entity_id': id, 'action': 'created', 'details': '$type:$paise', 'after_json': '{\"customer_id\":$customerId,\"type\":\"$type\",\"amount_paise\":$paise}', 'created_at': now});
+        await txn.insert('audit_log', {'entity_type': 'ledger_entry', 'entity_id': id, 'action': 'created', 'details': '$type:$paise', 'after_json': jsonEncode({'customer_id':customerId,'type':type,'amount_paise':paise}), 'created_at': now});
         await txn.insert('sync_queue', {'operation_id': 'ledger-$id-${DateTime.now().microsecondsSinceEpoch}', 'entity_type': 'ledger_entry', 'entity_id': '$id', 'operation': 'create', 'payload_json': jsonEncode({'id':id,'customer_id':customerId,'type':type,'amount_paise':paise,'note':note.text.trim(),'created_at':now}), 'created_at': now});
       });
       await _load();
