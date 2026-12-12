@@ -257,4 +257,39 @@ class MerchantRepository {
     final db = await _db;
     return Sqflite.firstIntValue(await db.rawQuery("SELECT COUNT(*) FROM sync_queue WHERE status='pending'")) ?? 0;
   }
+
+  Future<int> addCustomer({required String name, String phone = ''}) async {
+    if (name.trim().isEmpty) throw ArgumentError('Customer name is required.');
+    final db = await _db;
+    return db.transaction((t) async {
+      final now = _now, mutation = _ids.v4();
+      final values = {'name': name.trim(), 'phone': phone.trim(),
+        'created_at': now, 'updated_at': now, 'sync_version': 1};
+      final id = await t.insert('customers', values);
+      await _audit(t, 'customer', id, 'created', null, values);
+      await _enqueue(t, mutation, 'customer', id, 'create', {'id': id, ...values});
+      return id;
+    });
+  }
+
+  Future<int> addLedgerEntry({required int customerId, required String type,
+    required int amountPaise, String note = ''}) async {
+    if (!['credit','payment'].contains(type) || amountPaise <= 0) {
+      throw ArgumentError('Invalid ledger entry.');
+    }
+    final db = await _db;
+    return db.transaction((t) async {
+      if ((await t.query('customers', where: 'id=?', whereArgs: [customerId])).isEmpty) {
+        throw StateError('Customer not found.');
+      }
+      final now = _now, mutation = _ids.v4();
+      final values = {'customer_id': customerId, 'type': type,
+        'amount_paise': amountPaise, 'note': note.trim(),
+        'created_at': now, 'updated_at': now, 'mutation_id': mutation};
+      final id = await t.insert('ledger_entries', values);
+      await _audit(t, 'ledger_entry', id, 'created', null, values);
+      await _enqueue(t, mutation, 'ledger_entry', id, 'create', {'id': id, ...values});
+      return id;
+    });
+  }
 }
