@@ -24,9 +24,16 @@ class LocalDatabase {
 
     final root = await getDatabasesPath();
     final target = File(p.join(root, 'dhukaan_merchant_$merchantId.db'));
-    if (await target.exists()) return;
     final legacy = File(p.join(root, 'dhukaan.db'));
     final claimed = File(p.join(root, 'dhukaan_legacy_claimed.marker'));
+    if (await target.exists()) {
+      // Claim any leftover legacy file for this first account so a later
+      // account can never inherit another merchant's records.
+      if (await legacy.exists() && !await claimed.exists()) {
+        await claimed.writeAsString('$merchantId');
+      }
+      return;
+    }
     if (await legacy.exists() && !await claimed.exists()) {
       await legacy.rename(target.path);
       await claimed.writeAsString('$merchantId');
