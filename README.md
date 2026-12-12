@@ -16,7 +16,7 @@
 Dhukaan writes merchant operations to the on-device SQLite database. This allows core workflows to work without a network connection.
 
 The Cloudflare Worker exposes:
-- Email/password registration and login.
+- Merchant registration with full name, mobile number and password; login with mobile number and password (no OTP or email required).
 - A `/health` endpoint that executes `SELECT 1` against Turso.
 - A protocol-v1 `/sync/batch` mutation inbox with idempotency receipts.
 - Merchant-scoped encrypted snapshot upload and download at `/backup/snapshot`.
@@ -98,7 +98,7 @@ flutter build apk --release --dart-define=DHUKAAN_API_BASE_URL=https://dhukaan-a
 
 - Cloud backup is a whole-database snapshot, not row-level multi-device replication. Avoid concurrent editing of the same merchant account from multiple devices.
 - The current mutation inbox stores payload JSON as received. It is not an encrypted sync transport.
-- The account system does not yet provide email verification, password reset, MFA, refresh-token rotation or production-grade rate limiting.
+- The account system currently has no self-service password reset, MFA, refresh-token rotation or phone ownership verification. The Worker applies a baseline per-mobile limit of five authentication attempts per 15-minute window; this is not a substitute for a full edge/WAF abuse-control strategy.
 - The snapshot API has a request-size limit; larger shops need chunked or incremental backup support.
 - Local SQLite is not encrypted at rest. Use synthetic data for demos until local data protection and device security controls are improved.
 - The automated test suite must be expanded to cover SQLite migrations, transaction rollback, stock deduction, ledger calculations, API authentication and encrypted backup restore.
