@@ -128,6 +128,7 @@ class EncryptedBackupService {
     if (result['saved'] != true) {
       throw StateError('The server did not confirm the encrypted backup.');
     }
+    _automaticBackupAllowed = true;
   }
 
   Future<bool> _hasLegacyPlaintextBackup() async {
