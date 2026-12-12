@@ -73,11 +73,17 @@ class _AuthPageState extends State<AuthPage> {
       final message = error.toString()
           .replaceFirst('Bad state: ', '')
           .replaceFirst('Exception: ', '');
-      setState(() => _error = message.contains('SocketException')
+      final lowerMessage = message.toLowerCase();
+      final friendlyMessage = message.contains('SocketException')
           ? 'Could not connect. Check your internet connection and try again.'
           : message.contains('TimeoutException')
               ? 'The server took too long to respond. Please try again.'
-              : message);
+              : lowerMessage.contains('email')
+                  ? (_register
+                      ? 'Dhukaan registration uses your 10-digit mobile number, not email. Please check your mobile number and try again. If this message continues, the app server needs updating.'
+                      : 'Sign in with the 10-digit mobile number registered with your shop.')
+                  : message;
+      setState(() => _error = friendlyMessage);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
