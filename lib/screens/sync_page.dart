@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../data/local_database.dart';
 import '../data/sync_service.dart';
+import '../data/cloud_backup_service.dart';
 
 class SyncPage extends StatefulWidget {
   const SyncPage({super.key});
@@ -90,9 +91,17 @@ class _SyncPageState extends State<SyncPage> {
         password: password.text,
         register: register,
       );
+      final result = await CloudBackupService.instance.afterAuthentication();
       password.clear();
       await refresh();
-      message(register ? 'Your Dhukaan account is ready.' : 'You are signed in.');
+      switch (result) {
+        case CloudBootstrapResult.restored:
+          message('Signed in. Your cloud shop data has been restored.');
+        case CloudBootstrapResult.uploadedLocal:
+          message('Account ready. Your existing shop data was backed up.');
+        case CloudBootstrapResult.remoteAvailable:
+          message('Signed in. A cloud backup exists; use Restore only after reviewing the warning.');
+      }
     } catch (error) {
       message(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -113,11 +122,8 @@ class _SyncPageState extends State<SyncPage> {
     }
     setState(() => running = true);
     try {
-      final result = await SyncService.instance.syncNow();
-      message(
-        'Sent ${result.sent} • Saved to cloud ${result.synced} • '
-        'Needs review ${result.conflicts} • Not confirmed ${result.failed}',
-      );
+      final savedAt = await CloudBackupService.instance.backupNow();
+      message('All shop records backed up successfully at ${savedAt.toLocal()}.');
     } catch (error) {
       message(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -125,6 +131,40 @@ class _SyncPageState extends State<SyncPage> {
         setState(() => running = false);
         await refresh();
       }
+    }
+  }
+
+  Future<void> restoreCloudBackup() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Replace this device data?'),
+        content: const Text(
+          'Restore replaces the shop records currently on this device with the latest cloud backup. '
+          'Back up this device first if it contains newer changes.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Restore cloud copy'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => running = true);
+    try {
+      final restoredAt = await CloudBackupService.instance.restoreNow();
+      await refresh();
+      message('Cloud backup restored from ${restoredAt.toLocal()}.');
+    } catch (error) {
+      message(error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => running = false);
     }
   }
 
@@ -274,6 +314,17 @@ class _SyncPageState extends State<SyncPage> {
                 label: Text(running ? 'Backing up…' : 'Back up now'),
               ),
             ),
+            if (authenticated) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: running ? null : restoreCloudBackup,
+                  icon: const Icon(Icons.cloud_download_outlined),
+                  label: const Text('Restore cloud backup'),
+                ),
+              ),
+            ],
             const SizedBox(height: 22),
             Row(
               children: [
