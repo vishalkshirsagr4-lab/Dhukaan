@@ -92,6 +92,11 @@ class CloudBackupService {
       throw StateError(error?.toString() ??
           'Cloud backup failed (${response.statusCode}).');
     }
+    final localDb = await LocalDatabase.instance.database;
+    await localDb.transaction((txn) async {
+      await txn.delete('sync_queue');
+      await txn.delete('sync_conflicts');
+    });
     _automaticBackupAllowed = true;
     return DateTime.tryParse(decoded['updated_at']?.toString() ?? '') ??
         DateTime.now().toUtc();
