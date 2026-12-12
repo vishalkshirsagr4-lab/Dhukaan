@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'local_database.dart';
 
 class SyncResult { const SyncResult({required this.sent,required this.synced,required this.conflicts,required this.failed}); final int sent,synced,conflicts,failed; }
@@ -10,6 +11,17 @@ class SyncResult { const SyncResult({required this.sent,required this.synced,req
 class SyncService {
   SyncService._(); static final instance=SyncService._();
   final local=LocalDatabase.instance;
+  static const _secure = FlutterSecureStorage();
+  Future<bool> get isAuthenticated async => (await _secure.read(key: 'dhukaan_access_token')) != null;
+  Future<void> authenticate({required String baseUrl, required String email, required String password, required bool register}) async {
+    final base=Uri.parse(baseUrl.trim());
+    final response=await http.post(base.resolve(register ? '/auth/register' : '/auth/login'),headers:{'content-type':'application/json','authorization':'Bearer $token'},body:jsonEncode({'email':email.trim(),'password':password})).timeout(const Duration(seconds:20));
+    final data=jsonDecode(response.body) as Map<String,dynamic>;
+    if(response.statusCode<200||response.statusCode>=300) throw StateError(data['error']?.toString() ?? 'Authentication failed (${response.statusCode}).');
+    final token=data['token']; if(token is! String || token.isEmpty) throw StateError('Server did not return an access token.');
+    await _secure.write(key:'dhukaan_access_token',value:token);
+  }
+  Future<void> signOut() async => _secure.delete(key:'dhukaan_access_token');
   Future<String?> endpoint() async {final db=await local.database;final r=await db.query('app_settings',where:'key=?',whereArgs:['sync_endpoint'],limit:1);return r.isEmpty?null:r.first['value'] as String;}
   Future<void> saveEndpoint(String value) async {final uri=Uri.tryParse(value.trim());if(uri==null||!uri.hasScheme||(uri.scheme!='https'&&uri.scheme!='http')||uri.host.isEmpty)throw ArgumentError('Enter a valid http or https URL.');final db=await local.database;await db.insert('app_settings',{'key':'sync_endpoint','value':value.trim()},conflictAlgorithm:ConflictAlgorithm.replace);}
   Future<void> keepLocalAndRetry(int conflictId) async {
@@ -26,6 +38,8 @@ class SyncService {
 
   Future<SyncResult> syncNow() async {
     final base=await endpoint();if(base==null||base.isEmpty)throw StateError('Set your sync server URL first.');
+    final token=await _secure.read(key:'dhukaan_access_token');
+    if(token==null) throw StateError('Sign in to your merchant account before syncing.');
     final db=await local.database;final pending=await db.query('sync_queue',where:"status IN ('pending','retry')",orderBy:'created_at ASC',limit:50);
     if(pending.isEmpty)return const SyncResult(sent:0,synced:0,conflicts:0,failed:0);
     final operations=pending.map((r)=>{'operation_id':r['operation_id'],'entity_type':r['entity_type'],'entity_id':r['entity_id'],'operation':r['operation'],'payload':jsonDecode(r['payload_json'] as String),'created_at':r['created_at']}).toList();
