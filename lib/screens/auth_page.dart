@@ -46,12 +46,10 @@ class _AuthPageState extends State<AuthPage> {
       setState(() => _error = 'Enter a valid 10-digit mobile number.');
       return;
     }
-    if (_register && (password.length < 10 || password.length > 128)) {
-      setState(() => _error = 'Password must contain 10–128 characters.');
-      return;
-    }
-    if (password.isEmpty || password.length > 128) {
-      setState(() => _error = 'Enter your password (maximum 128 characters).');
+    if (password.length < (_register ? 10 : 1) || password.length > 128) {
+      setState(() => _error = _register
+          ? 'Password must contain 10–128 characters.'
+          : 'Enter your password (maximum 128 characters).');
       return;
     }
     if (_register && password != _confirmPassword.text) {
@@ -176,7 +174,7 @@ class _AuthPageState extends State<AuthPage> {
                     textInputAction: _register ? TextInputAction.next : TextInputAction.done,
                     decoration: InputDecoration(
                       labelText: 'Password *',
-                      helperText: _register ? 'Use 10–128 characters.' : null,
+                      helperText: _register ? 'Use 10â€“128 characters.' : null,
                       prefixIcon: const Icon(Icons.lock_outline),
                       suffixIcon: IconButton(
                         onPressed: () => setState(() => _showPassword = !_showPassword),
@@ -252,3 +250,6 @@ class _AuthPageState extends State<AuthPage> {
     );
   }
 }
+
+
+
