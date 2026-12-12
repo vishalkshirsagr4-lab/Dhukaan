@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../data/sync_service.dart';
 
+/// Merchant sign-up and sign-in screen.
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key});
 
