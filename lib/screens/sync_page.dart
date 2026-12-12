@@ -14,7 +14,6 @@ class SyncPage extends StatefulWidget {
 class _SyncPageState extends State<SyncPage> {
   final name = TextEditingController();
   final mobile = TextEditingController();
-  final email = TextEditingController();
   final password = TextEditingController();
   bool loading = true;
   bool running = false;
@@ -34,7 +33,6 @@ class _SyncPageState extends State<SyncPage> {
   void dispose() {
     name.dispose();
     mobile.dispose();
-    email.dispose();
     password.dispose();
     super.dispose();
   }
@@ -95,7 +93,6 @@ class _SyncPageState extends State<SyncPage> {
         baseUrl: endpoint!,
         name: name.text,
         mobile: mobile.text,
-        email: email.text,
         password: password.text,
         register: register,
       );
@@ -359,7 +356,7 @@ class _SyncPageState extends State<SyncPage> {
                       const SizedBox(height: 5),
                       Text(
                         register
-                            ? 'Name, mobile and password are required. Email is optional.'
+                            ? 'Name, mobile and password are required.'
                             : 'Sign in with your registered mobile number and password.',
                         style: theme.textTheme.bodySmall,
                       ),
@@ -378,15 +375,6 @@ class _SyncPageState extends State<SyncPage> {
                         maxLength: 10,
                         decoration: const InputDecoration(labelText: 'Mobile number *', prefixIcon: Icon(Icons.phone_android), prefixText: '+91 ', counterText: ''),
                       ),
-                      if (register) ...[
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: email,
-                          keyboardType: TextInputType.emailAddress,
-                          autocorrect: false,
-                          decoration: const InputDecoration(labelText: 'Email (optional)', prefixIcon: Icon(Icons.mail_outline)),
-                        ),
-                      ],
                       const SizedBox(height: 12),
                       TextField(
                         controller: password,
