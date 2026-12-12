@@ -63,7 +63,7 @@ class SyncService {
   }) async {
     final base = Uri.parse(baseUrl.trim());
     final payload = <String, Object?>{
-      'mobile': mobile.replaceAll(RegExp(r'\\D'), ''),
+      'mobile': mobile.replaceAll(RegExp(r'\D'), ''),
       'password': password,
     };
     if (register) {
