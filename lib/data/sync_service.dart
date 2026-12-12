@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:sqflite/sqflite.dart';
 import 'local_database.dart';
 
 class SyncResult { const SyncResult({required this.sent,required this.synced,required this.conflicts,required this.failed}); final int sent,synced,conflicts,failed; }
@@ -25,7 +26,7 @@ class SyncService {
     final conflictIds=conflicts.map((e)=>e['operation_id'].toString()).toSet();
     await db.transaction((txn) async {
       for(final id in accepted){await txn.update('sync_queue',{'status':'synced','last_error':null},where:'operation_id=?',whereArgs:[id]);}
-      for(final item in conflicts){final id=item['operation_id'].toString();final localRow=pending.where((r)=>r['operation_id']==id).firstOrNull;if(localRow==null)continue;await txn.insert('sync_conflicts',{'operation_id':id,'entity_type':localRow['entity_type'],'entity_id':localRow['entity_id'],'local_json':localRow['payload_json'],'remote_json':jsonEncode(item['remote']??{}),'created_at':DateTime.now().toUtc().toIso8601String()});await txn.update('sync_queue',{'status':'conflict','last_error':'Server reported a version conflict'},where:'operation_id=?',whereArgs:[id]);}
+      for(final item in conflicts){final id=item['operation_id'].toString();Map<String,Object?>? localRow;for(final candidate in pending){if(candidate['operation_id']==id){localRow=candidate;break;}}if(localRow==null)continue;await txn.insert('sync_conflicts',{'operation_id':id,'entity_type':localRow['entity_type'],'entity_id':localRow['entity_id'],'local_json':localRow['payload_json'],'remote_json':jsonEncode(item['remote']??{}),'created_at':DateTime.now().toUtc().toIso8601String()});await txn.update('sync_queue',{'status':'conflict','last_error':'Server reported a version conflict'},where:'operation_id=?',whereArgs:[id]);}
       for(final row in pending){final id=row['operation_id'] as String;if(!accepted.contains(id)&&!conflictIds.contains(id)){await txn.rawUpdate("UPDATE sync_queue SET attempts=attempts+1,status='retry',last_error=? WHERE operation_id=?",['No acknowledgement returned',id]);}}
     });
     final failed=pending.length-accepted.length-conflictIds.length;
