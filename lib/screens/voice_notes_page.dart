@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../data/local_database.dart';
@@ -156,7 +155,6 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
           'details': 'Voice transcript saved',
           'created_at': now,
         });
-;
       });
       if (!mounted) return;
       _draft.clear();
