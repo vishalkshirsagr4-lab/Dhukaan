@@ -16,7 +16,7 @@ const migrations = [
 
 try {
   for (const file of migrations) {
-    const sql = readFileSync(new URL(file, import.meta.url), "utf8");
+    const sql = readFileSync(new URL("../" + file, import.meta.url), "utf8");
     await client.executeMultiple(sql);
     console.log(`Applied ${file}`);
   }
