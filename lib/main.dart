@@ -137,41 +137,18 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     _cloudBackupPreparing = true;
     try {
       final backup = EncryptedBackupService.instance;
-      final result = await backup.afterAuthentication();
-      if (!mounted) return;
-
-      if (result == EncryptedBootstrapResult.recoveryKeyRequired) {
-        // First cloud backup: require the owner to save the only decryption key
-        // before uploading. Never silently create an unrecoverable backup.
-        final key = await backup.savedRecoveryKey ?? await backup.createRecoveryKey();
-        final confirmed = await _showCloudRecoveryKey(key);
-        if (confirmed && mounted) {
-          await backup.uploadSnapshot();
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Your encrypted shop backup is now saved in the cloud.')),
-            );
-          }
-        }
-      } else if (result == EncryptedBootstrapResult.encryptedAvailable &&
-          await backup.savedRecoveryKey == null) {
-        // A reinstall loses Android secure storage. Ask for the original key
-        // and restore explicitly; never overwrite local records automatically.
-        final key = await _askForCloudRecoveryKey();
-        if (key != null && mounted) {
-          await backup.restoreSnapshot(key);
-          if (mounted) {
-            await _refresh();
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Your shop data has been restored from the cloud.')),
-            );
-          }
-        }
+      await backup.afterAuthentication();
+      // Recovery keys are only for decrypting an older encrypted snapshot.
+      // Never block normal sign-in or cloud database sync with a key dialog.
+      // If this device already has the key, the encrypted backup can continue
+      // automatically; otherwise the normal record sync remains available.
+      if (await backup.savedRecoveryKey != null) {
+        await backup.automaticBackupIfSafe();
       }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Cloud backup setup: ${error.toString().replaceFirst("Bad state: ", "")}')),
+          SnackBar(content: Text('Cloud backup: ${error.toString().replaceFirst("Bad state: ", "")}')),
         );
       }
     } finally {
