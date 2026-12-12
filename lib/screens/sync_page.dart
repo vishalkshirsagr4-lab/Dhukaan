@@ -37,7 +37,8 @@ class _SyncPageState extends State<SyncPage> {
   Future<void> refresh() async {
     try {
       final db = await LocalDatabase.instance.database;
-      final savedEndpoint = await SyncService.instance.endpoint();
+      final savedEndpoint = await SyncService.instance.endpoint() ??
+          'https://dhukaan-api.vishalkshirsagr4.workers.dev';
       final p = await db.query(
         'sync_queue',
         where: "status!='synced'",
@@ -234,7 +235,7 @@ class _SyncPageState extends State<SyncPage> {
                   : 'Saved safely on this device',
               subtitle: cloudReady
                   ? (authenticated
-                      ? 'Your account is signed in. You can send pending changes when online.'
+                      ? 'Your account is connected. Your shop data is backed up to your cloud account.'
                       : 'Sign in to enable account-based backup.')
                   : 'Your customers, khata, stock and bills continue working offline. Cloud backup will appear here when enabled for this app.',
               color: cloudReady ? const Color(0xFF146B55) : const Color(0xFF64748B),
@@ -357,7 +358,7 @@ class _SyncPageState extends State<SyncPage> {
             ],
             const SizedBox(height: 18),
             Text(
-              'Your device remains the working copy. Keep a separate backup until cloud restore and multi-device sync are fully available.',
+              'Automatic cloud backups run periodically while the app is open and when it goes into the background. Keep the app online periodically so the latest changes can upload.',
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ],
