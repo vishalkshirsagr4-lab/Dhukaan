@@ -1,50 +1,47 @@
 # Dhukaan
 
-**Offline-first merchant credit ledger and inventory app.**
+**Offline-first merchant credit ledger, inventory and billing app (Flutter).**
 
-This repository is being developed Android-first with Flutter. The current starter milestone contains a local SQLite database, customer records, credit/payment entries, a dashboard, and an audit log.
+Android-first Flutter app with SQLite local persistence. Core customer, Khata, inventory, billing, reports, reminders, audit and sync-client screens are being developed on `main`.
 
-## Current implementation
+## Implemented in the Flutter client
 
-- Flutter Material 3 dashboard
-- Customer create + search
-- Khata entries: credit given and payment received
-- Integer paise storage to avoid floating-point money errors
-- SQLite local persistence (works without internet)
-- Audit records for customer and ledger creation
-- Outstanding balance and today's credit summary
+- Customer create/search and Khata credit/payment entries (stored as integer paise).
+- SQLite local database and schema migration, so saved records remain available after app restart and without internet.
+- Product catalogue, opening stock, stock adjustment reasons and low-stock thresholds.
+- Bill creation with multiple products, partial/full payment and customer credit.
+- Bill, stock deduction, ledger credit, audit and outbox event committed in one local SQLite transaction.
+- Duplicate product lines are aggregated before stock validation.
+- Daily and monthly bill sales/cash summaries and low-stock reports.
+- Editable payment reminder drafts and offline activity history.
+- Sync endpoint configuration, outbox batch client, operation IDs, acknowledgement/retry handling and conflict capture. User can choose to retry the local mutation after reviewing a conflict.
+- Responsive navigation for narrow and wide layouts.
 
-## Not implemented yet
+## Important sync limitation
 
-- Inventory / product management and stock-linked billing
-- Background sync, server API, conflict resolution, and server-side idempotency
-- Authentication, backups, export, and multi-device support
-- iOS, web, Windows, macOS, and Linux platform runners
+This repository currently contains the Flutter sync client and API contract only. A compatible authenticated server is still required. The server must enforce a unique operation ID in the same transaction as each mutation, implement version checks and return accepted/conflict operation IDs. Until that backend is deployed and configured, do not claim end-to-end cloud sync, server-side idempotency or automatic multi-device conflict resolution.
 
-These are intentionally separate milestones; this starter must not be described as having cloud sync.
+See [docs/SYNC_API_CONTRACT.md](docs/SYNC_API_CONTRACT.md) for the protocol and mandatory server guarantees.
 
-## Run on Android
+## Run and verify
 
-1. Install Flutter SDK and Android Studio.
-2. Generate the Android platform runner once (from the project root):
-   `flutter create --platforms=android --org in.dhukaan .`
-3. Run:
-   `flutter pub get`
-   `flutter analyze`
-   `flutter test`
-   `flutter run`
+```bash
+flutter pub get
+flutter analyze
+flutter test
+flutter run
+```
 
-The generated Android runner is machine/toolchain-specific and should be committed after verifying it with the installed Flutter version.
+GitHub Actions runs Flutter analysis and tests on pushes to `main` and pull requests.
 
-## Database
+## Data notes
 
-SQLite database: `dhukaan.db`
+- Local database: `dhukaan.db`.
+- Monetary values are stored as integer paise.
+- Customer balance is derived from append-only ledger entries, not stored as a mutable balance field.
+- Customer phone numbers are currently stored as plain text locally; encryption and authentication are not yet implemented. Do not use real customer data until those protections are added.
+- Android platform runner should be built and tested using the target Flutter SDK before producing a release APK.
 
-Tables: `customers`, `ledger_entries`, `audit_log`.
+## Branch policy
 
-Money is stored as integer paise. Ledger entries are append-only in this milestone; do not edit historical entries in place. Corrections should be implemented as reversing/new entries with an audit trail.
-
-## Branches
-
-- `main`: project baseline
-- `android-mvp`: Android-first implementation
+Active implementation target: `main`.
