@@ -14,13 +14,17 @@ const cors = (response, origin) => {
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 const fromB64 = (value) => Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0));
 const encoder = new TextEncoder();
+const PBKDF2_ITERATIONS = 100_000;
+
 async function hmac(secret, value) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(secret), {name:"HMAC",hash:"SHA-256"}, false, ["sign"]);
   return b64(await crypto.subtle.sign("HMAC", key, encoder.encode(value)));
 }
 async function passwordHash(password, salt) {
   const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
-  return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:encoder.encode(salt),iterations:210000,hash:"SHA-256"}, material, 256));
+  // Cloudflare Workers Web Crypto rejects PBKDF2 iteration counts above 100,000.
+  // Keep registration and login on the same supported work factor.
+  return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:encoder.encode(salt),iterations:PBKDF2_ITERATIONS,hash:"SHA-256"}, material, 256));
 }
 function db(env) {
   if (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN) throw new Error("Turso secrets are not configured.");
@@ -32,7 +36,7 @@ async function issueToken(env, merchant) {
   return input+"."+await hmac(env.JWT_SECRET,input);
 }
 async function authenticate(request, env) {
-  const token = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i,"");
+  const token = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i,"");
   const parts=token.split(".");
   if(parts.length!==3 || parts[0]!=="v1") return null;
   const expected=await hmac(env.JWT_SECRET,parts[0]+"."+parts[1]);
@@ -53,7 +57,7 @@ async function route(request, env) {
   if(request.method==="GET" && url.pathname==="/health") { const client=db(env); try { await client.execute("SELECT 1"); return json({ok:true,database:true,service:"dhukaan-api",protocol_version:1}); } finally { client.close(); } }
   if(request.method==="POST" && url.pathname==="/auth/register") {
     const input=await body(request,16_000), email=String(input.email||"").trim().toLowerCase(), password=String(input.password||"");
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length<10 || password.length>128) return json({error:"Enter a valid email and a password of 10–128 characters."},400);
+    if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || password.length<10 || password.length>128) return json({error:"Enter a valid email and a password of 10–128 characters."},400);
     const client=db(env), salt=b64(crypto.getRandomValues(new Uint8Array(16))), hash=await passwordHash(password,salt);
     try {
       const result=await client.execute({sql:"INSERT INTO merchants(email,password_salt,password_hash,created_at) VALUES(?,?,?,?) RETURNING id,email",args:[email,salt,hash,new Date().toISOString()]});
