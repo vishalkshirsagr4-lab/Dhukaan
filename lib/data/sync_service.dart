@@ -222,7 +222,7 @@ class SyncService {
                 'updated_at': data['updated_at']?.toString() ??
                     record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
               }, conflictAlgorithm: ConflictAlgorithm.replace);
-              applied++;
+
             }
             break;
           case 'ledger_entry':
@@ -238,7 +238,7 @@ class SyncService {
                 'created_at': data['created_at']?.toString() ??
                     record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
               }, conflictAlgorithm: ConflictAlgorithm.replace);
-              applied++;
+
             }
             break;
           case 'stock':
@@ -249,7 +249,7 @@ class SyncService {
                 'stock_qty': after,
                 'updated_at': record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
               }, where: 'id=?', whereArgs: [productId]);
-              applied++;
+
             }
             break;
           case 'bill':
@@ -289,7 +289,7 @@ class SyncService {
                   }, conflictAlgorithm: ConflictAlgorithm.replace);
                 }
               }
-              applied++;
+
             }
             break;
         }
