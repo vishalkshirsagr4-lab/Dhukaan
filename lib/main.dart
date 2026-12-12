@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
+import 'data/merchant_repository.dart';
 import 'screens/business_hub.dart';
 
 void main() {
@@ -233,12 +234,13 @@ class _CustomersPageState extends State<CustomersPage> {
       ],
     ));
     if (ok == true && name.text.trim().isNotEmpty) {
-      final db = await LocalDatabase.instance.database;
-      final now = DateTime.now().toIso8601String();
-      final id = await db.insert('customers', {'name': name.text.trim(), 'phone': phone.text.trim(), 'created_at': now});
-      await db.insert('audit_log', {'entity_type': 'customer', 'entity_id': id, 'action': 'created', 'details': 'Customer created', 'created_at': now});
-      await _load();
-      await widget.onChanged();
+      try {
+        await MerchantRepository.instance.addCustomer(name: name.text, phone: phone.text);
+        await _load();
+        await widget.onChanged();
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     }
     name.dispose();
     phone.dispose();
@@ -336,15 +338,16 @@ class _LedgerPageState extends State<LedgerPage> {
     )));
     final parsed = double.tryParse(amount.text.trim());
     if (ok == true && parsed != null && parsed > 0 && parsed.isFinite) {
-      final db = await LocalDatabase.instance.database;
-      final now = DateTime.now().toIso8601String();
-      final paise = (parsed * 100).round();
-      await db.transaction((txn) async {
-        final id = await txn.insert('ledger_entries', {'customer_id': customerId, 'type': type, 'amount_paise': paise, 'note': note.text.trim(), 'created_at': now});
-        await txn.insert('audit_log', {'entity_type': 'ledger_entry', 'entity_id': id, 'action': 'created', 'details': '$type:$paise', 'created_at': now});
-      });
-      await _load();
-      await widget.onChanged();
+      try {
+        await MerchantRepository.instance.addLedgerEntry(
+          customerId: customerId, type: type,
+          amountPaise: (parsed * 100).round(), note: note.text,
+        );
+        await _load();
+        await widget.onChanged();
+      } catch (e) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     } else if (ok == true) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid amount greater than zero.')));
     }
