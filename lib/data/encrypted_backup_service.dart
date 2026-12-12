@@ -47,6 +47,7 @@ class EncryptedBackupService {
 
   final _random = Random.secure();
   final _algorithm = AesGcm.with256bits();
+  bool _automaticBackupAllowed = false;
 
   Future<String?> get savedRecoveryKey => _secure.read(key: _keyName);
 
@@ -189,6 +190,13 @@ class EncryptedBackupService {
     }
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;
     return decoded['snapshot'] != null;
+  }
+
+  Future<void> automaticBackupIfSafe() async {
+    if (!_automaticBackupAllowed || await savedRecoveryKey == null) return;
+    final token = await _secure.read(key: 'dhukaan_access_token');
+    if (token == null || token.isEmpty) return;
+    await uploadSnapshot();
   }
 
   Future<void> restoreSnapshot(String recoveryKey) async {
