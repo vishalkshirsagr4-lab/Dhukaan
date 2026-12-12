@@ -177,7 +177,7 @@ class _AuthPageState extends State<AuthPage> {
                         icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
                       ),
                     ),
-                    onSubmitted: (_) => _register ? null : (_busy ? null : _submit()),
+                    onSubmitted: (_) { if (!_register && !_busy) _submit(); },
                   ),
                   if (_register) ...[
                     const SizedBox(height: 14),
@@ -193,7 +193,7 @@ class _AuthPageState extends State<AuthPage> {
                           icon: Icon(_showConfirmPassword ? Icons.visibility_off : Icons.visibility),
                         ),
                       ),
-                      onSubmitted: (_) => _busy ? null : _submit(),
+                      onSubmitted: (_) { if (!_busy) _submit(); },
                     ),
                   ],
                   if (!_register)
