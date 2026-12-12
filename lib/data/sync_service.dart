@@ -29,7 +29,24 @@ class SyncService {
   final ValueNotifier<bool> authState = ValueNotifier<bool>(false);
 
   Future<void> refreshAuthState() async {
-    authState.value = await isAuthenticated;
+    final token = await _secure.read(key: 'dhukaan_access_token');
+    final rawProfile = await _secure.read(key: 'dhukaan_merchant_profile');
+    if (token == null || token.isEmpty || rawProfile == null) {
+      await local.setMerchantScope(null);
+      authState.value = false;
+      return;
+    }
+    try {
+      final profile = jsonDecode(rawProfile) as Map<String, dynamic>;
+      final id = (profile['id'] as num).toInt();
+      await local.setMerchantScope(id);
+      authState.value = true;
+    } catch (_) {
+      await _secure.delete(key: 'dhukaan_access_token');
+      await _secure.delete(key: 'dhukaan_merchant_profile');
+      await local.setMerchantScope(null);
+      authState.value = false;
+    }
   }
   static const _apiBaseUrl = String.fromEnvironment(
     'DHUKAAN_API_BASE_URL',
@@ -90,12 +107,15 @@ class SyncService {
     }
     await _secure.write(key: 'dhukaan_access_token', value: token);
     await _secure.write(key: 'dhukaan_merchant_profile', value: jsonEncode(merchant));
+    final merchantId = (merchant['id'] as num).toInt();
+    await local.setMerchantScope(merchantId);
     authState.value = true;
   }
 
   Future<void> signOut() async {
     await _secure.delete(key: 'dhukaan_access_token');
     await _secure.delete(key: 'dhukaan_merchant_profile');
+    await local.setMerchantScope(null);
     authState.value = false;
   }
 
