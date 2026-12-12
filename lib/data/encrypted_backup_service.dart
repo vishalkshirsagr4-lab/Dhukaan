@@ -21,7 +21,13 @@ class EncryptedBackupService {
   static final instance = EncryptedBackupService._();
 
   static const _secure = FlutterSecureStorage();
-  static const _keyName = 'dhukaan_backup_recovery_key';
+  Future<String> _keyNameForAccount() async {
+    final raw = await _secure.read(key: 'dhukaan_merchant_profile');
+    if (raw == null) throw StateError('Sign in before accessing this account recovery key.');
+    final profile = jsonDecode(raw) as Map<String, dynamic>;
+    final id = (profile['id'] as num).toInt();
+    return 'dhukaan_backup_recovery_key_$id';
+  }
   static const _tables = <String>[
     'customers',
     'products',
@@ -49,7 +55,7 @@ class EncryptedBackupService {
   final _algorithm = AesGcm.with256bits();
   bool _automaticBackupAllowed = false;
 
-  Future<String?> get savedRecoveryKey => _secure.read(key: _keyName);
+  Future<String?> get savedRecoveryKey async => _secure.read(key: await _keyNameForAccount());
 
   Future<String> createRecoveryKey() async {
     final existing = await savedRecoveryKey;
@@ -58,7 +64,7 @@ class EncryptedBackupService {
     }
     final bytes = List<int>.generate(32, (_) => _random.nextInt(256));
     final key = base64Url.encode(bytes).replaceAll('=', '');
-    await _secure.write(key: _keyName, value: key);
+    await _secure.write(key: await _keyNameForAccount(), value: key);
     return key;
   }
 
@@ -266,7 +272,7 @@ class EncryptedBackupService {
         }
       }
     });
-    await _secure.write(key: _keyName, value: recoveryKey.trim());
+    await _secure.write(key: await _keyNameForAccount(), value: recoveryKey.trim());
     _automaticBackupAllowed = true;
   }
 }
