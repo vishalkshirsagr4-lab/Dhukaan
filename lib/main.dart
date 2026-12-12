@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
@@ -6,6 +7,7 @@ import 'screens/inventory_page.dart';
 import 'screens/billing_page.dart';
 import 'screens/audit_page.dart';
 import 'screens/reminders_page.dart';
+import 'screens/sync_page.dart';
 import 'screens/reports_page.dart';
 
 void main() {
@@ -95,6 +97,7 @@ class _DashboardPageState extends State<DashboardPage> {
       const ReportsPage(),
       const RemindersPage(),
       const AuditPage(),
+      const SyncPage(),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -129,6 +132,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     NavigationRailDestination(icon: Icon(Icons.insert_chart_outlined), selectedIcon: Icon(Icons.insert_chart), label: Text('Reports')),
                     NavigationRailDestination(icon: Icon(Icons.message_outlined), selectedIcon: Icon(Icons.message), label: Text('Reminders')),
                     NavigationRailDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: Text('Audit')),
+                    NavigationRailDestination(icon: Icon(Icons.sync), selectedIcon: Icon(Icons.sync), label: Text('Sync')),
                   ],
                 ),
                 Expanded(child: pages[_tab]),
@@ -146,6 +150,7 @@ class _DashboardPageState extends State<DashboardPage> {
           NavigationDestination(icon: Icon(Icons.insert_chart_outlined), selectedIcon: Icon(Icons.insert_chart), label: 'Reports'),
           NavigationDestination(icon: Icon(Icons.message_outlined), selectedIcon: Icon(Icons.message), label: 'Remind'),
           NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'Audit'),
+          NavigationDestination(icon: Icon(Icons.sync), selectedIcon: Icon(Icons.sync), label: 'Sync'),
         ],
       ),
     );
@@ -184,6 +189,7 @@ class _DashboardPageState extends State<DashboardPage> {
         _action(Icons.point_of_sale, 'Create bill', 'Sell products and update stock', () => setState(() => _tab = 4)),
         _action(Icons.message_outlined, 'Payment reminders', 'Prepare editable customer messages', () => setState(() => _tab = 6)),
         _action(Icons.history, 'Activity history', 'Review saved business actions', () => setState(() => _tab = 7)),
+        _action(Icons.sync, 'Cloud sync', 'Review pending changes and sync status', () => setState(() => _tab = 8)),
         const SizedBox(height: 20),
         const Card(child: Padding(
           padding: EdgeInsets.all(16),
@@ -271,9 +277,12 @@ class _CustomersPageState extends State<CustomersPage> {
     ));
     if (ok == true && name.text.trim().isNotEmpty) {
       final db = await LocalDatabase.instance.database;
-      final now = DateTime.now().toIso8601String();
-      final id = await db.insert('customers', {'name': name.text.trim(), 'phone': phone.text.trim(), 'created_at': now});
-      await db.insert('audit_log', {'entity_type': 'customer', 'entity_id': id, 'action': 'created', 'details': 'Customer created', 'created_at': now});
+      final now = DateTime.now().toUtc().toIso8601String();
+      await db.transaction((txn) async {
+        final id = await txn.insert('customers', {'name': name.text.trim(), 'phone': phone.text.trim(), 'created_at': now});
+        await txn.insert('audit_log', {'entity_type': 'customer', 'entity_id': id, 'action': 'created', 'details': 'Customer created', 'after_json': '{\"name\":\"${name.text.trim()}\"}', 'created_at': now});
+        await txn.insert('sync_queue', {'operation_id': 'customer-$id-${DateTime.now().microsecondsSinceEpoch}', 'entity_type': 'customer', 'entity_id': '$id', 'operation': 'create', 'payload_json': '{\"id\":$id,\"name\":${jsonEncode(name.text.trim())},\"phone\":${jsonEncode(phone.text.trim())}}', 'created_at': now});
+      });
       await _load();
       await widget.onChanged();
     }
@@ -374,11 +383,12 @@ class _LedgerPageState extends State<LedgerPage> {
     final parsed = double.tryParse(amount.text.trim());
     if (ok == true && parsed != null && parsed > 0 && parsed.isFinite) {
       final db = await LocalDatabase.instance.database;
-      final now = DateTime.now().toIso8601String();
+      final now = DateTime.now().toUtc().toIso8601String();
       final paise = (parsed * 100).round();
       await db.transaction((txn) async {
         final id = await txn.insert('ledger_entries', {'customer_id': customerId, 'type': type, 'amount_paise': paise, 'note': note.text.trim(), 'created_at': now});
-        await txn.insert('audit_log', {'entity_type': 'ledger_entry', 'entity_id': id, 'action': 'created', 'details': '$type:$paise', 'created_at': now});
+        await txn.insert('audit_log', {'entity_type': 'ledger_entry', 'entity_id': id, 'action': 'created', 'details': '$type:$paise', 'after_json': '{\"customer_id\":$customerId,\"type\":\"$type\",\"amount_paise\":$paise}', 'created_at': now});
+        await txn.insert('sync_queue', {'operation_id': 'ledger-$id-${DateTime.now().microsecondsSinceEpoch}', 'entity_type': 'ledger_entry', 'entity_id': '$id', 'operation': 'create', 'payload_json': jsonEncode({'id':id,'customer_id':customerId,'type':type,'amount_paise':paise,'note':note.text.trim(),'created_at':now}), 'created_at': now});
       });
       await _load();
       await widget.onChanged();
