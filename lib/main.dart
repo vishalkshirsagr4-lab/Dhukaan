@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
 import 'screens/inventory_page.dart';
+import 'screens/auth_page.dart';
 import 'screens/billing_page.dart';
 import 'screens/audit_page.dart';
 import 'screens/reminders_page.dart';
@@ -38,7 +39,42 @@ class DhukaanApp extends StatelessWidget {
           fillColor: Colors.white,
         ),
       ),
-      home: const DashboardPage(),
+      home: const AuthGate(),
+    );
+  }
+}
+
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  bool _checking = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkSession();
+  }
+
+  Future<void> _checkSession() async {
+    await SyncService.instance.refreshAuthState();
+    if (mounted) setState(() => _checking = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_checking) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    return ValueListenableBuilder<bool>(
+      valueListenable: SyncService.instance.authState,
+      builder: (context, authenticated, _) {
+        return authenticated ? const DashboardPage() : const AuthPage();
+      },
     );
   }
 }
