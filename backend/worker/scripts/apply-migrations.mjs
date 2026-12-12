@@ -13,12 +13,33 @@ const migrations = [
   "migrations/0001_initial.sql",
   "migrations/0002_merchant_backups.sql",
   "migrations/0003_encrypted_snapshots.sql",
+  "migrations/0004_merchant_mobile_auth.sql",
 ];
 
 try {
+  await client.executeMultiple(`
+    CREATE TABLE IF NOT EXISTS dhukaan_schema_migrations (
+      name TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
   for (const file of migrations) {
+    const existing = await client.execute({
+      sql: "SELECT name FROM dhukaan_schema_migrations WHERE name = ?",
+      args: [file],
+    });
+    if (existing.rows.length > 0) {
+      console.log(`Skipped already applied ${file}`);
+      continue;
+    }
+
     const sql = readFileSync(new URL("../" + file, import.meta.url), "utf8");
     await client.executeMultiple(sql);
+    await client.execute({
+      sql: "INSERT INTO dhukaan_schema_migrations(name, applied_at) VALUES(?, ?)",
+      args: [file, new Date().toISOString()],
+    });
     console.log(`Applied ${file}`);
   }
   console.log("Dhukaan Turso migrations completed.");
