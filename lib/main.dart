@@ -14,6 +14,7 @@ import 'screens/sync_page.dart';
 import 'screens/reports_page.dart';
 import 'data/sync_service.dart';
 import 'data/encrypted_backup_service.dart';
+import 'widgets/voice_assistant_card.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -346,6 +347,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           const SizedBox(width: 12),
           Expanded(child: _stat("Today's credit", _money.format(_todaySales / 100), Icons.trending_up_rounded)),
         ]),
+        const SizedBox(height: 16),
+        VoiceAssistantCard(onOpenSection: (index) => setState(() => _tab = index)),
         const SizedBox(height: 20),
         const Text('Quick actions', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         const SizedBox(height: 10),
