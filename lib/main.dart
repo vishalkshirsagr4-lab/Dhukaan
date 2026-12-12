@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
 import 'screens/inventory_page.dart';
+import 'screens/billing_page.dart';
 import 'screens/reports_page.dart';
 
 void main() {
@@ -69,7 +70,7 @@ class _DashboardPageState extends State<DashboardPage> {
     ''')) ?? 0;
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final sales = Sqflite.firstIntValue(await db.rawQuery(
-      "SELECT COALESCE(SUM(amount_paise),0) FROM ledger_entries WHERE type='credit' AND substr(created_at,1,10)=?",
+      "SELECT COALESCE(SUM(subtotal_paise),0) FROM bills WHERE substr(created_at,1,10)=?",
       [today],
     )) ?? 0;
     if (!mounted) return;
@@ -88,6 +89,7 @@ class _DashboardPageState extends State<DashboardPage> {
       CustomersPage(onChanged: _refresh),
       LedgerPage(onChanged: _refresh),
       const InventoryPage(),
+      const BillingPage(),
       const ReportsPage(),
     ];
     return Scaffold(
@@ -119,6 +121,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     NavigationRailDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: Text('Customers')),
                     NavigationRailDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: Text('Khata')),
                     NavigationRailDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: Text('Inventory')),
+                    NavigationRailDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: Text('Billing')),
                     NavigationRailDestination(icon: Icon(Icons.insert_chart_outlined), selectedIcon: Icon(Icons.insert_chart), label: Text('Reports')),
                   ],
                 ),
@@ -133,6 +136,7 @@ class _DashboardPageState extends State<DashboardPage> {
           NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Customers'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Khata'),
           NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'Stock'),
+          NavigationDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: 'Billing'),
           NavigationDestination(icon: Icon(Icons.insert_chart_outlined), selectedIcon: Icon(Icons.insert_chart), label: 'Reports'),
         ],
       ),
@@ -169,6 +173,7 @@ class _DashboardPageState extends State<DashboardPage> {
         const SizedBox(height: 10),
         _action(Icons.person_add_alt_1, 'Add customer', 'Create a customer account', () => setState(() => _tab = 1)),
         _action(Icons.add_card, 'Add khata entry', 'Record credit or payment', () => setState(() => _tab = 2)),
+        _action(Icons.point_of_sale, 'Create bill', 'Sell products and update stock', () => setState(() => _tab = 4)),
         const SizedBox(height: 20),
         const Card(child: Padding(
           padding: EdgeInsets.all(16),
