@@ -9,6 +9,8 @@ import 'package:sqflite/sqflite.dart';
 import 'local_database.dart';
 import 'sync_service.dart';
 
+enum EncryptedBootstrapResult { encryptedAvailable, uploadedLocal, legacyBackupAvailable, recoveryKeyRequired }
+
 /// End-to-end encrypted whole-database backup.
 ///
 /// The recovery key is generated on-device and is never sent to the API.
@@ -127,6 +129,50 @@ class EncryptedBackupService {
     }
   }
 
+  Future<bool> _hasLegacyPlaintextBackup() async {
+    final endpoint = await SyncService.instance.endpoint();
+    if (endpoint == null || endpoint.isEmpty) {
+      throw StateError('Cloud backup is not configured in this app build.');
+    }
+    final token = await _secure.read(key: 'dhukaan_access_token');
+    if (token == null || token.isEmpty) {
+      throw StateError('Sign in before checking cloud backup.');
+    }
+    final response = await http.get(
+      Uri.parse(endpoint).resolve('/backup'),
+      headers: {'authorization': 'Bearer $token'},
+    ).timeout(const Duration(seconds: 25));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError('Could not check older cloud backup (HTTP ${response.statusCode}).');
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('The backup server returned an invalid response.');
+    }
+    return decoded['exists'] == true;
+  }
+
+  /// Checks encrypted and legacy backup availability without restoring or
+  /// uploading plaintext data. Legacy backups are left untouched for review.
+  Future<EncryptedBootstrapResult> afterAuthentication() async {
+    final encryptedExists = await hasCloudSnapshot();
+    final key = await savedRecoveryKey;
+    if (encryptedExists) {
+      _automaticBackupAllowed = key != null;
+      return EncryptedBootstrapResult.encryptedAvailable;
+    }
+    if (await _hasLegacyPlaintextBackup()) {
+      _automaticBackupAllowed = false;
+      return EncryptedBootstrapResult.legacyBackupAvailable;
+    }
+    if (key != null) {
+      await uploadSnapshot();
+      return EncryptedBootstrapResult.uploadedLocal;
+    }
+    _automaticBackupAllowed = false;
+    return EncryptedBootstrapResult.recoveryKeyRequired;
+  }
+
   Future<bool> hasCloudSnapshot() async {
     final endpoint = await SyncService.instance.endpoint();
     if (endpoint == null || endpoint.isEmpty) {
@@ -214,5 +260,6 @@ class EncryptedBackupService {
       }
     });
     await _secure.write(key: _keyName, value: recoveryKey.trim());
+    _automaticBackupAllowed = true;
   }
 }
