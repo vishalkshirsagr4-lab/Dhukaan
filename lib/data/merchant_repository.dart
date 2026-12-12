@@ -152,7 +152,7 @@ class MerchantRepository {
         final due = total - paidPaise;
         if (due > 0) {
           final mutation = _ids.v4();
-          final ledgerId = await t.insert('ledger_entries', {
+          await t.insert('ledger_entries', {
             'customer_id': customerId, 'type': 'credit', 'amount_paise': due,
             'note': 'Credit from sale #' + saleId.toString(),
             'created_at': now, 'updated_at': now, 'mutation_id': mutation,
