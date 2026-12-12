@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../data/local_database.dart';
+import '../data/deepseek_service.dart';
 
 class VoiceNotesPage extends StatefulWidget {
   const VoiceNotesPage({super.key});
@@ -19,6 +20,7 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
   bool _initialized = false;
   bool _listening = false;
   bool _saving = false;
+  bool _improving = false;
   String? _error;
 
   @override
@@ -105,6 +107,29 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
         _listening = false;
         _error = error.toString().replaceFirst('Bad state: ', '');
       });
+    }
+  }
+
+  Future<void> _improveTranscript() async {
+    if (_draft.text.trim().isEmpty || _selectedLocale == null) {
+      setState(() => _error = 'Recognize or enter some text first.');
+      return;
+    }
+    setState(() { _improving = true; _error = null; });
+    try {
+      final improved = await DeepSeekService.instance.improveTranscript(
+        text: _draft.text,
+        language: _selectedLocale!,
+      );
+      if (!mounted) return;
+      setState(() => _draft.text = improved);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('AI suggestion added. Review it before saving.')),
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => _improving = false);
     }
   }
 
@@ -205,6 +230,19 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
                     onPressed: _toggleListening,
                     icon: Icon(_listening ? Icons.stop_circle_outlined : Icons.mic_none_rounded),
                     label: Text(_listening ? 'Stop listening' : 'Start speaking'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _improving || _listening ? null : _improveTranscript,
+                    icon: _improving
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.auto_awesome_outlined),
+                    label: Text(_improving ? 'Checking with AI…' : 'Improve transcript with AI'),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'AI assistance sends this transcript to DeepSeek through Dhukaan’s server. Use it only when you choose this button.',
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 8),
                   FilledButton.icon(
