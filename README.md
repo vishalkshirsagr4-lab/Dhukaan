@@ -7,24 +7,42 @@
 - Flutter / Dart with Material 3
 - SQLite via sqflite for local-first business records
 - Cloudflare Workers for the authenticated REST API
-- Turso / libSQL for merchant accounts and cloud backup snapshots
-- Flutter Secure Storage for the device access token
+- Turso / libSQL for merchant accounts, mutation receipts and encrypted backup snapshots
+- Flutter Secure Storage for device access and backup recovery keys
 - GitHub Actions for analysis, tests and Android APK builds
 
-## Account and cloud backup
+## Current data architecture
 
-Dhukaan uses an email + password merchant account. Passwords are salted and hashed in the Worker using PBKDF2; the app stores the returned bearer token in Flutter Secure Storage. The deployed API is configured as the default endpoint:
+Dhukaan writes merchant operations to the on-device SQLite database. This allows core workflows to work without a network connection.
 
-`https://dhukaan-api.vishalkshirsagr4.workers.dev`
+The Cloudflare Worker exposes:
+- Email/password registration and login.
+- A `/health` endpoint that executes `SELECT 1` against Turso.
+- A protocol-v1 `/sync/batch` mutation inbox with idempotency receipts.
+- Merchant-scoped encrypted snapshot upload and download at `/backup/snapshot`.
+- Read-only access to legacy plaintext backups at `/backup`; new plaintext backup writes are disabled.
 
-The app remains usable offline. When signed in:
-- An empty installation checks for a cloud backup and restores it.
-- If an account has no cloud backup, existing local business records are uploaded as the initial backup.
-- If both the device and cloud already contain records, Dhukaan does not silently overwrite either copy; the user chooses whether to restore or back up.
-- A full snapshot contains customers, ledger entries, products, stock movements, bills, bill items and audit history.
-- The app attempts automatic snapshots periodically while open and when it moves to the background. The Backup & Sync screen also has manual backup and restore controls.
+**Important sync limitation:** the current `/sync/batch` endpoint stores submitted mutation JSON in Turso and acknowledges accepted operation IDs. It is not yet a full bidirectional replication engine and does not apply those mutations to a normalized cloud copy of customers, products, bills or ledger entries. Do not describe a successful batch acknowledgement as complete multi-device synchronization. The payloads in this endpoint are not end-to-end encrypted; do not send real customer personal information through it until the sync design is upgraded.
 
-**Important:** automatic backup requires the app to have network access and enough time to finish the request. Keep the app online periodically and use **Back up now** before uninstalling or changing devices. A backup is not confirmed until the app reports success.
+## Encrypted cloud backup
+
+The Flutter client can export the local business database, encrypt the snapshot with AES-256-GCM on the device, and upload ciphertext to the merchant-scoped `/backup/snapshot` endpoint. The recovery key is generated and stored on the device; it is not sent to the Worker.
+
+- The first encrypted backup requires the user to save and confirm the recovery key.
+- Existing encrypted cloud backups are not overwritten from a device that lacks its original recovery key.
+- Restore requires the recovery key and validates/decrypts the snapshot before replacing local business tables in a SQLite transaction.
+- Legacy plaintext backups are detected but are not automatically restored or overwritten.
+- Automatic encrypted backup is enabled only after a successful encrypted upload and while the app has the required local key and sign-in token.
+
+A backup is confirmed only when the app reports that the server saved it. Test restore on a separate clean installation before relying on a backup for business continuity.
+
+## Database health check
+
+After deploying the Worker and applying migrations, open:
+
+`https://dhukaan-api.vishalkshirsagr4.workers.dev/health`
+
+A healthy response includes `"ok": true` and `"database": true`. This verifies that the deployed Worker can execute a simple query against Turso; it does not test registration, sync, backup upload or restore.
 
 ## Backend setup
 
@@ -34,7 +52,7 @@ From `backend/worker`:
 npm install
 ```
 
-Apply all Turso migrations. Set credentials only in your local PowerShell session; do not commit them:
+Apply all Turso migrations. Set credentials only in your local PowerShell session; never commit them:
 
 ```powershell
 $env:TURSO_DATABASE_URL = Read-Host "Turso database URL"
@@ -50,7 +68,7 @@ try {
 }
 ```
 
-Configure Cloudflare Worker secrets (enter values only at Wrangler's local prompt):
+Configure Worker secrets using Wrangler's prompts:
 
 ```powershell
 npx wrangler secret put TURSO_DATABASE_URL
@@ -59,11 +77,7 @@ npx wrangler secret put JWT_SECRET
 npm run deploy
 ```
 
-The existing deployment already has the three secrets configured; do not rotate them unless required. After applying the new migration and deploying, check:
-
-`https://dhukaan-api.vishalkshirsagr4.workers.dev/health`
-
-A healthy response should include `"database": true`.
+Never paste secrets into chat or commit them to Git. After migration and deployment, verify the health endpoint above.
 
 ## Local development
 
@@ -74,19 +88,20 @@ flutter test
 flutter run --dart-define=DHUKAAN_API_BASE_URL=https://dhukaan-api.vishalkshirsagr4.workers.dev
 ```
 
-Release APK:
+Build a release APK:
 
 ```powershell
 flutter build apk --release --dart-define=DHUKAAN_API_BASE_URL=https://dhukaan-api.vishalkshirsagr4.workers.dev
 ```
 
-## Current scope and limitations
+## Current limitations / production checklist
 
-- Cloud backup is a per-merchant JSON snapshot, not yet a row-level multi-device replication engine. Avoid editing the same account concurrently on multiple devices.
-- The current account system does not yet provide email verification, password reset/recovery, MFA, refresh-token rotation, or production-grade rate limiting. A verified email delivery provider and additional security work are needed before public production launch.
-- The snapshot API currently caps each backup at approximately 800 KB. Larger shops need chunked backups or normalized cloud tables.
-- Local customer phone numbers are stored in SQLite without database encryption. Use test data until encryption and privacy controls are added.
-- Keep a separate backup until restore has been tested on a second clean installation.
+- Cloud backup is a whole-database snapshot, not row-level multi-device replication. Avoid concurrent editing of the same merchant account from multiple devices.
+- The current mutation inbox stores payload JSON as received. It is not an encrypted sync transport.
+- The account system does not yet provide email verification, password reset, MFA, refresh-token rotation or production-grade rate limiting.
+- The snapshot API has a request-size limit; larger shops need chunked or incremental backup support.
+- Local SQLite is not encrypted at rest. Use synthetic data for demos until local data protection and device security controls are improved.
+- The automated test suite must be expanded to cover SQLite migrations, transaction rollback, stock deduction, ledger calculations, API authentication and encrypted backup restore.
 
 ## Repository policy
 
