@@ -90,11 +90,13 @@ async function route(request, env) {
     if(rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) return json({error:"Enter a valid email address or leave it empty."},400);
     if(password.length<10 || password.length>128) return json({error:"Password must be 10–128 characters."},400);
     const storedEmail=rawEmail || ("noemail+"+mobile+"@accounts.dhukaan.invalid");
-    const client=db(env), salt=b64(crypto.getRandomValues(new Uint8Array(16))), hash=await passwordHash(password,salt);
+    const client=db(env);
     try {
       if (await authRateLimited(client, mobile, env)) {
         return json({error:"Too many account attempts. Try again after 15 minutes."},429);
       }
+      const salt=b64(crypto.getRandomValues(new Uint8Array(16)));
+      const hash=await passwordHash(password,salt);
       const result=await client.execute({
         sql:"INSERT INTO merchants(name,mobile,email,has_email,password_salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?) RETURNING id,name,mobile,email,has_email",
         args:[name,mobile,storedEmail,rawEmail?1:0,salt,hash,new Date().toISOString()]
@@ -120,6 +122,7 @@ async function route(request, env) {
       if(!result.rows.length) return json({error:"Mobile number or password is incorrect."},401);
       const merchant=result.rows[0], candidate=await passwordHash(password,String(merchant.password_salt));
       if(!constantTimeEqual(candidate,merchant.password_hash)) return json({error:"Mobile number or password is incorrect."},401);
+      await client.execute({sql:"DELETE FROM auth_rate_limits WHERE rate_key=?",args:[await hmac(env.JWT_SECRET,"auth-mobile:"+mobile)]});
       return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),name:String(merchant.name),mobile:String(merchant.mobile),email:Number(merchant.has_email)===1?String(merchant.email):null}});
     } finally { client.close(); }
   }
