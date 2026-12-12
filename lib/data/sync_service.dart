@@ -190,7 +190,6 @@ class SyncService {
     }
     final records = (decoded['records'] as List).whereType<Map>().toList();
     final db = await local.database;
-    var applied = 0;
     await db.transaction((txn) async {
       for (final record in records) {
         final type = record['entity_type']?.toString();
@@ -207,7 +206,6 @@ class SyncService {
                 'created_at': data['created_at']?.toString() ??
                     record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
               }, conflictAlgorithm: ConflictAlgorithm.replace);
-              applied++;
             }
             break;
           case 'product':
