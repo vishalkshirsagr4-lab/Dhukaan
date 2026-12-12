@@ -85,7 +85,7 @@ class _SyncPageState extends State<SyncPage> {
       message('Cloud backup is not enabled in this app build yet. Your data is still saved on this device.');
       return;
     }
-    if (mobile.text.replaceAll(RegExp(r'\\D'), '').length != 10 || password.text.isEmpty || (register && name.text.trim().length < 2)) {
+    if (mobile.text.replaceAll(RegExp(r'\D'), '').length != 10 || password.text.isEmpty || (register && name.text.trim().length < 2)) {
       message('Enter your name (for registration), 10-digit mobile number and password.');
       return;
     }
