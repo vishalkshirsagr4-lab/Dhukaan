@@ -129,9 +129,12 @@ class _SyncPageState extends State<SyncPage> {
       var key = await EncryptedBackupService.instance.savedRecoveryKey;
       if (key == null) {
         key = await EncryptedBackupService.instance.createRecoveryKey();
+      }
+      final hasEncryptedCopy = await EncryptedBackupService.instance.hasCloudSnapshot();
+      if (!hasEncryptedCopy) {
         final saved = await _showRecoveryKey(key);
         if (!saved) {
-          message('Recovery key created but not confirmed as safely saved. Show it again before backing up.');
+          message('Backup paused. Save the recovery key before creating your first encrypted cloud copy.');
           return;
         }
       }
