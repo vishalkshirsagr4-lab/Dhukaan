@@ -203,6 +203,11 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             onPressed: _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
+          IconButton(
+            tooltip: 'Sign out',
+            onPressed: _confirmSignOut,
+            icon: const Icon(Icons.logout_rounded),
+          ),
         ],
       ),
       body: _loading
@@ -252,6 +257,31 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
               ],
             ),
     );
+  }
+
+  Future<void> _confirmSignOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+          'You will need your mobile number and password to sign in again. Your saved shop records on this device will not be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await SyncService.instance.signOut();
+    }
   }
 
   Future<void> _openMore() async {
