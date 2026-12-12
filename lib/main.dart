@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
+import 'screens/business_hub.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -85,6 +86,7 @@ class _DashboardPageState extends State<DashboardPage> {
       _home(),
       CustomersPage(onChanged: _refresh),
       LedgerPage(onChanged: _refresh),
+      const BusinessHubPage(),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -109,6 +111,7 @@ class _DashboardPageState extends State<DashboardPage> {
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Customers'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Khata'),
+          NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'Business'),
         ],
       ),
     );
