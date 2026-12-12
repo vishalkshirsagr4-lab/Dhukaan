@@ -15,6 +15,7 @@ const migrations = [
   "migrations/0003_encrypted_snapshots.sql",
   "migrations/0004_merchant_mobile_auth.sql",
   "migrations/0005_auth_rate_limits.sql",
+  "migrations/0006_merchant_sync_records.sql",
 ];
 
 try {
