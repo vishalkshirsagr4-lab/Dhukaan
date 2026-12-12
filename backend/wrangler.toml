@@ -1,0 +1,6 @@
+name = "dhukaan-sync"
+main = "worker.js"
+compatibility_date = "2026-12-12"
+
+[vars]
+ENVIRONMENT = "production"
