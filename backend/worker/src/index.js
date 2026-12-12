@@ -85,15 +85,9 @@ async function route(request, env) {
   if(request.method==="PUT" && url.pathname==="/backup") {
     const identity=await authenticate(request,env);
     if(!identity) return json({error:"Sign in required."},401);
-    const input=await body(request,900_000);
-    if(input.version!==1 || !input.snapshot || typeof input.snapshot!=="object" || Array.isArray(input.snapshot)) return json({error:"Invalid backup format."},400);
-    const snapshotJson=JSON.stringify(input.snapshot);
-    if(snapshotJson.length>800_000) return json({error:"Backup is too large. Split or reduce the data before retrying."},413);
-    const client=db(env), now=new Date().toISOString();
-    try {
-      await client.execute({sql:"INSERT INTO merchant_backups(merchant_id,snapshot_json,version,updated_at) VALUES(?,?,1,?) ON CONFLICT(merchant_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,version=excluded.version,updated_at=excluded.updated_at",args:[identity.sub,snapshotJson,now]});
-      return json({ok:true,updated_at:now,bytes:snapshotJson.length});
-    } finally { client.close(); }
+    return json({
+      error:"Plaintext cloud backups are disabled. Update Dhukaan and use an encrypted backup with your recovery key."
+    },410);
   }
   if(request.method==="POST" && url.pathname==="/sync/batch") {
     const identity=await authenticate(request,env);
