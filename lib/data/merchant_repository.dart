@@ -219,6 +219,14 @@ class MerchantRepository {
       'cash': (bills.first['cash'] as num).toInt()};
   }
 
+  Future<Map<String, int>> monthlySummary(DateTime month) async {
+    final db = await _local.database;
+    final start = DateTime(month.year, month.month).toUtc().toIso8601String();
+    final end = DateTime(month.year, month.month + 1).toUtc().toIso8601String();
+    final rows = await db.rawQuery('''SELECT COALESCE(SUM(subtotal_paise),0) AS sales, COALESCE(SUM(paid_paise),0) AS cash FROM bills WHERE created_at >= ? AND created_at < ?''', [start, end]);
+    return {'sales': (rows.first['sales'] as num).toInt(), 'cash': (rows.first['cash'] as num).toInt()};
+  }
+
   Future<List<Map<String, Object?>>> pendingSync() async {
     final db = await _local.database;
     return db.query('sync_queue', where: "status='pending'",
