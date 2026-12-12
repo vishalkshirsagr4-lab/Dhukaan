@@ -10,6 +10,7 @@ class ReportsPage extends StatefulWidget {
 class _ReportsPageState extends State<ReportsPage> {
   DateTime _day=DateTime.now();
   Map<String,int> _summary={'sales':0,'cash':0};
+  Map<String,int> _monthly={'sales':0,'cash':0};
   List<Map<String,Object?>> _low=[];
   bool _loading=true;
   final _money=NumberFormat.currency(locale:'en_IN',symbol:'₹',decimalDigits:2);
@@ -17,11 +18,12 @@ class _ReportsPageState extends State<ReportsPage> {
   Future<void> _load() async {
     setState(()=>_loading=true);
     final repo=MerchantRepository.instance;
-    final results=await Future.wait([repo.dailySummary(_day),repo.lowStockProducts()]);
+    final results=await Future.wait([repo.dailySummary(_day),repo.lowStockProducts(),repo.monthlySummary(_day)]);
     if(!mounted)return;
     setState(() {
       _summary = results[0] as Map<String, int>;
       _low = results[1] as List<Map<String, Object?>>;
+      _monthly = results[2] as Map<String, int>;
       _loading = false;
     });
   }
@@ -39,6 +41,13 @@ class _ReportsPageState extends State<ReportsPage> {
         _metric('Total sales',_money.format((_summary['sales']??0)/100),Icons.point_of_sale),
         _metric('Cash received',_money.format((_summary['cash']??0)/100),Icons.payments_outlined),
         _metric('Credit given',_money.format(((_summary['sales']??0)-(_summary['cash']??0))/100),Icons.account_balance_wallet_outlined),
+      ]),
+      const SizedBox(height:16),
+      Text(DateFormat('MMMM yyyy').format(_day)+' • Monthly totals',style:const TextStyle(fontWeight:FontWeight.w800,fontSize:17)),
+      const SizedBox(height:8),
+      if(!_loading) Wrap(spacing:12,runSpacing:12,children:[
+        _metric('Monthly sales',_money.format((_monthly['sales']??0)/100),Icons.calendar_month),
+        _metric('Monthly cash',_money.format((_monthly['cash']??0)/100),Icons.account_balance_wallet),
       ]),
       const SizedBox(height:24),
       Row(children:[const Expanded(child:Text('Low-stock alerts',style:TextStyle(fontSize:18,fontWeight:FontWeight.w800))),Text(_low.length.toString()+' items',style:TextStyle(color:Colors.grey.shade700))]),
