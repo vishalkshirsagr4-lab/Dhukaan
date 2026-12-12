@@ -135,12 +135,113 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (_cloudBackupPreparing || !await SyncService.instance.isAuthenticated) return;
     _cloudBackupPreparing = true;
     try {
-      await EncryptedBackupService.instance.afterAuthentication();
-    } catch (_) {
-      // Offline use remains available; the Backup & Sync screen shows errors.
+      final backup = EncryptedBackupService.instance;
+      final result = await backup.afterAuthentication();
+      if (!mounted) return;
+
+      if (result == EncryptedBootstrapResult.recoveryKeyRequired) {
+        // First cloud backup: require the owner to save the only decryption key
+        // before uploading. Never silently create an unrecoverable backup.
+        final key = await backup.savedRecoveryKey ?? await backup.createRecoveryKey();
+        final confirmed = await _showCloudRecoveryKey(key);
+        if (confirmed && mounted) {
+          await backup.uploadSnapshot();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Your encrypted shop backup is now saved in the cloud.')),
+            );
+          }
+        }
+      } else if (result == EncryptedBootstrapResult.encryptedAvailable &&
+          await backup.savedRecoveryKey == null) {
+        // A reinstall loses Android secure storage. Ask for the original key
+        // and restore explicitly; never overwrite local records automatically.
+        final key = await _askForCloudRecoveryKey();
+        if (key != null && mounted) {
+          await backup.restoreSnapshot(key);
+          if (mounted) {
+            await _refresh();
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Your shop data has been restored from the cloud.')),
+            );
+          }
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Cloud backup setup: ${error.toString().replaceFirst("Bad state: ", "")}')),
+        );
+      }
     } finally {
       _cloudBackupPreparing = false;
     }
+  }
+
+  Future<bool> _showCloudRecoveryKey(String key) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Save your shop recovery key'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('This key is needed to restore your shop after reinstalling Dhukaan or changing phones. Save it somewhere private before continuing. Dhukaan cannot recover a lost key.'),
+            const SizedBox(height: 12),
+            SelectableText(key, style: const TextStyle(fontFamily: 'monospace')),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => Clipboard.setData(ClipboardData(text: key)),
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy recovery key'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('I saved the key'),
+          ),
+        ],
+      ),
+    );
+    return saved == true;
+  }
+
+  Future<String?> _askForCloudRecoveryKey() async {
+    final controller = TextEditingController();
+    final value = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Restore your shop data'),
+        content: TextField(
+          controller: controller,
+          minLines: 2,
+          maxLines: 3,
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: 'Original Dhukaan recovery key'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Restore data'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return value == null || value.isEmpty ? null : value;
   }
 
   Future<void> _runAutomaticCloudBackup() async {
