@@ -38,11 +38,12 @@ class LocalDatabase {
     final root = await getDatabasesPath();
     _database = await openDatabase(
       p.join(root, _merchantScope == null ? 'dhukaan.db' : 'dhukaan_merchant_${_merchantScope!}.db'),
-      version: 2,
+      version: 3,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async => _createSchema(db),
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _upgradeToV2(db);
+        if (oldVersion < 3) await _upgradeToV3(db);
       },
     );
     return _database!;
@@ -72,6 +73,15 @@ class LocalDatabase {
     await db.execute('ALTER TABLE audit_log ADD COLUMN before_json TEXT');
     await db.execute('ALTER TABLE audit_log ADD COLUMN after_json TEXT');
     await _createFeatureTables(db);
+  }
+
+  Future<void> _upgradeToV3(DatabaseExecutor db) async {
+    await db.execute('''CREATE TABLE IF NOT EXISTS voice_notes(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      transcript TEXT NOT NULL,
+      language_code TEXT NOT NULL,
+      created_at TEXT NOT NULL)''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_voice_notes_created ON voice_notes(created_at DESC)');
   }
 
   Future<void> _createFeatureTables(DatabaseExecutor db) async {
@@ -114,6 +124,12 @@ class LocalDatabase {
       local_json TEXT NOT NULL, remote_json TEXT NOT NULL,
       resolution TEXT NOT NULL DEFAULT 'pending',
       resolved_at TEXT, created_at TEXT NOT NULL)''');
+    await db.execute('''CREATE TABLE IF NOT EXISTS voice_notes(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      transcript TEXT NOT NULL,
+      language_code TEXT NOT NULL,
+      created_at TEXT NOT NULL)''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_voice_notes_created ON voice_notes(created_at DESC)');
     await db.execute('''CREATE TABLE IF NOT EXISTS app_settings(
       key TEXT PRIMARY KEY, value TEXT NOT NULL)''');
     await db.insert('app_settings', {'key':'low_stock_default','value':'5'},
@@ -132,6 +148,7 @@ class LocalDatabase {
       'bills',
       'bill_items',
       'audit_log',
+      'voice_notes',
     ];
     final data = <String, Object?>{};
     for (final table in tables) {
@@ -158,7 +175,11 @@ class LocalDatabase {
       'bills',
       'bill_items',
       'audit_log',
+      'voice_notes',
     ];
+    if (snapshot['schema_version'] == 1 && tables['voice_notes'] == null) {
+      tables['voice_notes'] = <Map<String, Object?>>[];
+    }
     for (final table in expected) {
       final rows = tables[table];
       if (rows is! List || rows.any((row) => row is! Map)) {
@@ -174,6 +195,7 @@ class LocalDatabase {
       await txn.delete('products');
       await txn.delete('customers');
       await txn.delete('audit_log');
+      await txn.delete('voice_notes');
       for (final table in [
         'customers',
         'products',
@@ -182,6 +204,7 @@ class LocalDatabase {
         'bill_items',
         'stock_movements',
         'audit_log',
+        'voice_notes',
       ]) {
         final rows = (tables[table] as List).cast<Map>();
         for (final raw in rows) {
