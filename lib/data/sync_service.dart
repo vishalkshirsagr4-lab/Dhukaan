@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -25,6 +26,11 @@ class SyncService {
   static final instance = SyncService._();
   final local = LocalDatabase.instance;
   static const _secure = FlutterSecureStorage();
+  final ValueNotifier<bool> authState = ValueNotifier<bool>(false);
+
+  Future<void> refreshAuthState() async {
+    authState.value = await isAuthenticated;
+  }
   static const _apiBaseUrl = String.fromEnvironment(
     'DHUKAAN_API_BASE_URL',
     defaultValue: 'https://dhukaan-api.vishalkshirsagr4.workers.dev',
@@ -49,15 +55,26 @@ class SyncService {
 
   Future<void> authenticate({
     required String baseUrl,
-    required String email,
+    required String mobile,
     required String password,
     required bool register,
+    String name = '',
+    String? email,
   }) async {
     final base = Uri.parse(baseUrl.trim());
+    final payload = <String, Object?>{
+      'mobile': mobile.replaceAll(RegExp(r'\\D'), ''),
+      'password': password,
+    };
+    if (register) {
+      payload['name'] = name.trim();
+      final optionalEmail = email?.trim() ?? '';
+      if (optionalEmail.isNotEmpty) payload['email'] = optionalEmail;
+    }
     final response = await http.post(
       base.resolve(register ? '/auth/register' : '/auth/login'),
       headers: {'content-type': 'application/json'},
-      body: jsonEncode({'email': email.trim(), 'password': password}),
+      body: jsonEncode(payload),
     ).timeout(const Duration(seconds: 25));
     final decoded = jsonDecode(response.body);
     if (decoded is! Map<String, dynamic>) {
@@ -67,14 +84,19 @@ class SyncService {
       throw StateError(decoded['error']?.toString() ?? 'Authentication failed.');
     }
     final token = decoded['token'];
-    if (token is! String || token.isEmpty) {
-      throw StateError('The server did not return a sign-in token.');
+    final merchant = decoded['merchant'];
+    if (token is! String || token.isEmpty || merchant is! Map) {
+      throw StateError('The server did not return a valid account session.');
     }
     await _secure.write(key: 'dhukaan_access_token', value: token);
+    await _secure.write(key: 'dhukaan_merchant_profile', value: jsonEncode(merchant));
+    authState.value = true;
   }
 
   Future<void> signOut() async {
     await _secure.delete(key: 'dhukaan_access_token');
+    await _secure.delete(key: 'dhukaan_merchant_profile');
+    authState.value = false;
   }
 
   Future<void> saveEndpoint(String value) async {
