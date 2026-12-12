@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../data/local_database.dart';
 import '../data/sync_service.dart';
+import '../data/encrypted_backup_service.dart';
 
 class SyncPage extends StatefulWidget {
   const SyncPage({super.key});
@@ -12,6 +13,7 @@ class SyncPage extends StatefulWidget {
 class _SyncPageState extends State<SyncPage> {
   final email = TextEditingController();
   final password = TextEditingController();
+  final recoveryKeyInput = TextEditingController();
   bool loading = true;
   bool running = false;
   bool register = true;
@@ -30,6 +32,7 @@ class _SyncPageState extends State<SyncPage> {
   void dispose() {
     email.dispose();
     password.dispose();
+    recoveryKeyInput.dispose();
     super.dispose();
   }
 
@@ -93,6 +96,107 @@ class _SyncPageState extends State<SyncPage> {
       password.clear();
       await refresh();
       message(register ? 'Your Dhukaan account is ready.' : 'You are signed in.');
+    } catch (error) {
+      message(error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => running = false);
+    }
+  }
+
+  Future<void> setupRecoveryKey() async {
+    try {
+      var key = await EncryptedBackupService.instance.revealSavedRecoveryKey();
+      if (key == null) key = await EncryptedBackupService.instance.createRecoveryKey();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Your Dhukaan recovery key'),
+          content: SingleChildScrollView(
+            child: SelectableText(
+              '$key\\n\\nSave this key somewhere private and safe. Anyone with this key and access to your account backup can read your shop records. Dhukaan cannot recover it if you lose it.',
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('I saved my key'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      message(error.toString().replaceFirst('Bad state: ', ''));
+    }
+  }
+
+  Future<void> uploadEncryptedBackup() async {
+    setState(() => running = true);
+    try {
+      await EncryptedBackupService.instance.uploadSnapshot();
+      message('Encrypted shop backup saved to your account.');
+    } catch (error) {
+      message(error.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) {
+        setState(() => running = false);
+        await refresh();
+      }
+    }
+  }
+
+  Future<void> restoreEncryptedBackup() async {
+    recoveryKeyInput.text =
+        await EncryptedBackupService.instance.revealSavedRecoveryKey() ?? '';
+    if (!mounted) return;
+    final key = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Restore encrypted backup'),
+        content: TextField(
+          controller: recoveryKeyInput,
+          minLines: 2,
+          maxLines: 3,
+          decoration: const InputDecoration(labelText: 'Recovery key'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, recoveryKeyInput.text.trim()),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    if (key == null || key.isEmpty || !mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Replace this device data?'),
+        content: const Text(
+          'Restoring replaces the customers, ledger, products, bills, and sync history currently stored on this device. First make sure this device has its own backup.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Restore and replace'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => running = true);
+    try {
+      await EncryptedBackupService.instance.restoreSnapshot(key);
+      message('Backup restored. This device now has the cloud snapshot.');
+      await refresh();
     } catch (error) {
       message(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -255,6 +359,49 @@ class _SyncPageState extends State<SyncPage> {
                   trailing: TextButton(onPressed: signOut, child: const Text('Sign out')),
                 ),
               ),
+            if (authenticated) ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Encrypted device-to-device backup',
+                          style: TextStyle(fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 6),
+                      const Text('Your shop database is encrypted on this device before upload. Keep the recovery key safe; it is required to restore on another device.'),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: running ? null : setupRecoveryKey,
+                        icon: const Icon(Icons.key_outlined),
+                        label: const Text('Show / set up recovery key'),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: running ? null : uploadEncryptedBackup,
+                              icon: const Icon(Icons.cloud_upload_outlined),
+                              label: const Text('Encrypted backup'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: running ? null : restoreEncryptedBackup,
+                              icon: const Icon(Icons.cloud_download_outlined),
+                              label: const Text('Restore'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
             const SizedBox(height: 14),
             Row(
               children: [
