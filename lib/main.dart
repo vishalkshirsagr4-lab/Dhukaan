@@ -1,0 +1,368 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'data/local_database.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const DhukaanApp());
+}
+
+class DhukaanApp extends StatelessWidget {
+  const DhukaanApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const seed = Color(0xFF146B55);
+    return MaterialApp(
+      title: 'Dhukaan',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: seed),
+        scaffoldBackgroundColor: const Color(0xFFF6F8F6),
+        appBarTheme: const AppBarTheme(centerTitle: false, elevation: 0),
+        inputDecorationTheme: const InputDecorationTheme(
+          border: OutlineInputBorder(),
+          filled: true,
+          fillColor: Colors.white,
+        ),
+      ),
+      home: const DashboardPage(),
+    );
+  }
+}
+
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({super.key});
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  int _tab = 0;
+  int _receivable = 0;
+  int _customers = 0;
+  int _todaySales = 0;
+  bool _loading = true;
+  final _money = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final db = await LocalDatabase.instance.database;
+    final customers = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM customers')) ?? 0;
+    final credit = Sqflite.firstIntValue(await db.rawQuery("SELECT COALESCE(SUM(amount_paise),0) FROM ledger_entries WHERE type='credit'")) ?? 0;
+    final payments = Sqflite.firstIntValue(await db.rawQuery("SELECT COALESCE(SUM(amount_paise),0) FROM ledger_entries WHERE type='payment'")) ?? 0;
+    final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final sales = Sqflite.firstIntValue(await db.rawQuery(
+      "SELECT COALESCE(SUM(amount_paise),0) FROM ledger_entries WHERE type='credit' AND substr(created_at,1,10)=?",
+      [today],
+    )) ?? 0;
+    if (!mounted) return;
+    setState(() {
+      _customers = customers;
+      _receivable = credit - payments;
+      _todaySales = sales;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = [
+      _home(),
+      CustomersPage(onChanged: _refresh),
+      LedgerPage(onChanged: _refresh),
+    ];
+    return Scaffold(
+      appBar: AppBar(
+        title: const Row(children: [
+          Icon(Icons.storefront_rounded, color: Color(0xFF146B55)),
+          SizedBox(width: 9),
+          Text('Dhukaan', style: TextStyle(fontWeight: FontWeight.w800)),
+        ]),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _refresh,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: _loading ? const Center(child: CircularProgressIndicator()) : pages[_tab],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (value) => setState(() => _tab = value),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Customers'),
+          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Khata'),
+        ],
+      ),
+    );
+  }
+
+  Widget _home() => RefreshIndicator(
+    onRefresh: _refresh,
+    child: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF146B55), Color(0xFF23866B)]),
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('TOTAL TO RECEIVE', style: TextStyle(color: Colors.white70, letterSpacing: 1.1, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Text(_money.format(_receivable / 100), style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            const Text('Outstanding customer balance', style: TextStyle(color: Colors.white70)),
+          ]),
+        ),
+        const SizedBox(height: 16),
+        Row(children: [
+          Expanded(child: _stat('Customers', '$_customers', Icons.people_alt_outlined)),
+          const SizedBox(width: 12),
+          Expanded(child: _stat("Today's credit", _money.format(_todaySales / 100), Icons.trending_up_rounded)),
+        ]),
+        const SizedBox(height: 20),
+        const Text('Quick actions', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 10),
+        _action(Icons.person_add_alt_1, 'Add customer', 'Create a customer account', () => setState(() => _tab = 1)),
+        _action(Icons.add_card, 'Add khata entry', 'Record credit or payment', () => setState(() => _tab = 2)),
+        const SizedBox(height: 20),
+        const Card(child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.offline_bolt_outlined, color: Color(0xFF146B55)),
+            SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Offline-first storage', style: TextStyle(fontWeight: FontWeight.w800)),
+              SizedBox(height: 4),
+              Text('Customer and khata records are stored on this device. Cloud sync will be added in a later milestone.'),
+            ])),
+          ]),
+        )),
+      ],
+    ),
+  );
+
+  Widget _stat(String title, String value, IconData icon) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: const Color(0xFF146B55)),
+        const SizedBox(height: 12),
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 19)),
+        Text(title, style: TextStyle(color: Colors.grey.shade600)),
+      ]),
+    ),
+  );
+
+  Widget _action(IconData icon, String title, String subtitle, VoidCallback onTap) => Card(
+    child: ListTile(
+      leading: CircleAvatar(backgroundColor: const Color(0xFFE5F2ED), child: Icon(icon, color: const Color(0xFF146B55))),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
+    ),
+  );
+}
+
+class CustomersPage extends StatefulWidget {
+  const CustomersPage({super.key, required this.onChanged});
+  final Future<void> Function() onChanged;
+  @override
+  State<CustomersPage> createState() => _CustomersPageState();
+}
+
+class _CustomersPageState extends State<CustomersPage> {
+  List<Map<String, Object?>> _items = [];
+  final _search = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _search.addListener(_load);
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final db = await LocalDatabase.instance.database;
+    final rows = await db.query('customers', where: 'name LIKE ? OR phone LIKE ?', whereArgs: ['%${_search.text}%', '%${_search.text}%'], orderBy: 'name COLLATE NOCASE');
+    if (mounted) setState(() => _items = rows);
+  }
+
+  Future<void> _addCustomer() async {
+    final name = TextEditingController();
+    final phone = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('New customer'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: name, autofocus: true, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Customer name')),
+        const SizedBox(height: 12),
+        TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone (optional)')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save')),
+      ],
+    ));
+    if (ok == true && name.text.trim().isNotEmpty) {
+      final db = await LocalDatabase.instance.database;
+      final now = DateTime.now().toIso8601String();
+      final id = await db.insert('customers', {'name': name.text.trim(), 'phone': phone.text.trim(), 'created_at': now});
+      await db.insert('audit_log', {'entity_type': 'customer', 'entity_id': id, 'action': 'created', 'details': 'Customer created', 'created_at': now});
+      await _load();
+      await widget.onChanged();
+    }
+    name.dispose();
+    phone.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Column(children: [
+      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12), child: TextField(controller: _search, decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search customers'))),
+      Expanded(child: _items.isEmpty
+        ? const Center(child: Text('No customers yet. Add your first customer.'))
+        : ListView.separated(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: _items.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 6),
+          itemBuilder: (context, index) {
+            final item = _items[index];
+            return Card(child: ListTile(
+              leading: CircleAvatar(child: Text((item['name'] as String).isNotEmpty ? (item['name'] as String)[0].toUpperCase() : '?')),
+              title: Text(item['name'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text((item['phone'] as String).isEmpty ? 'No phone added' : item['phone'] as String),
+            ));
+          },
+        )),
+    ]),
+    floatingActionButton: FloatingActionButton.extended(onPressed: _addCustomer, icon: const Icon(Icons.person_add), label: const Text('Add customer')),
+  );
+}
+
+class LedgerPage extends StatefulWidget {
+  const LedgerPage({super.key, required this.onChanged});
+  final Future<void> Function() onChanged;
+  @override
+  State<LedgerPage> createState() => _LedgerPageState();
+}
+
+class _LedgerPageState extends State<LedgerPage> {
+  List<Map<String, Object?>> _entries = [];
+  List<Map<String, Object?>> _customers = [];
+  final _money = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final db = await LocalDatabase.instance.database;
+    final customers = await db.query('customers', orderBy: 'name COLLATE NOCASE');
+    final entries = await db.rawQuery('''
+      SELECT ledger_entries.*, customers.name AS customer_name
+      FROM ledger_entries JOIN customers ON customers.id=ledger_entries.customer_id
+      ORDER BY ledger_entries.id DESC LIMIT 200
+    ''');
+    if (mounted) setState(() { _customers = customers; _entries = entries; });
+  }
+
+  Future<void> _addEntry() async {
+    if (_customers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Add a customer before creating a khata entry.')));
+      return;
+    }
+    int customerId = _customers.first['id'] as int;
+    String type = 'credit';
+    final amount = TextEditingController();
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (context) => StatefulBuilder(builder: (context, setDialog) => AlertDialog(
+      title: const Text('New khata entry'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        DropdownButtonFormField<int>(
+          value: customerId,
+          decoration: const InputDecoration(labelText: 'Customer'),
+          items: _customers.map((c) => DropdownMenuItem(value: c['id'] as int, child: Text(c['name'] as String))).toList(),
+          onChanged: (v) { if (v != null) setDialog(() => customerId = v); },
+        ),
+        const SizedBox(height: 12),
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'credit', label: Text('Credit given'), icon: Icon(Icons.add)),
+            ButtonSegment(value: 'payment', label: Text('Payment received'), icon: Icon(Icons.check)),
+          ],
+          selected: {type},
+          onSelectionChanged: (v) => setDialog(() => type = v.first),
+        ),
+        const SizedBox(height: 12),
+        TextField(controller: amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Amount (₹)', prefixText: '₹ ')),
+        const SizedBox(height: 12),
+        TextField(controller: note, decoration: const InputDecoration(labelText: 'Note (optional)')),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save entry')),
+      ],
+    )));
+    final parsed = double.tryParse(amount.text.trim());
+    if (ok == true && parsed != null && parsed > 0 && parsed.isFinite) {
+      final db = await LocalDatabase.instance.database;
+      final now = DateTime.now().toIso8601String();
+      final paise = (parsed * 100).round();
+      await db.transaction((txn) async {
+        final id = await txn.insert('ledger_entries', {'customer_id': customerId, 'type': type, 'amount_paise': paise, 'note': note.text.trim(), 'created_at': now});
+        await txn.insert('audit_log', {'entity_type': 'ledger_entry', 'entity_id': id, 'action': 'created', 'details': '$type:$paise', 'created_at': now});
+      });
+      await _load();
+      await widget.onChanged();
+    } else if (ok == true) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid amount greater than zero.')));
+    }
+    amount.dispose();
+    note.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: _entries.isEmpty
+      ? const Center(child: Text('No khata entries yet.'))
+      : ListView.separated(
+        padding: const EdgeInsets.all(16),
+        itemCount: _entries.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 6),
+        itemBuilder: (context, index) {
+          final e = _entries[index];
+          final credit = e['type'] == 'credit';
+          final amount = (e['amount_paise'] as int) / 100;
+          final date = DateTime.tryParse(e['created_at'] as String);
+          return Card(child: ListTile(
+            leading: CircleAvatar(backgroundColor: credit ? const Color(0xFFFFE8E5) : const Color(0xFFE4F3EA), child: Icon(credit ? Icons.arrow_upward : Icons.arrow_downward, color: credit ? Colors.red.shade700 : Colors.green.shade700)),
+            title: Text(e['customer_name'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text('${credit ? 'Credit given' : 'Payment received'} • ${date == null ? '' : DateFormat('dd MMM, hh:mm a').format(date)}${(e['note'] as String).isEmpty ? '' : '\n${e['note']}'}'),
+            isThreeLine: (e['note'] as String).isNotEmpty,
+            trailing: Text('${credit ? '+' : '−'}${_money.format(amount)}', style: TextStyle(fontWeight: FontWeight.w800, color: credit ? Colors.red.shade700 : Colors.green.shade700)),
+          ));
+        },
+      ),
+    floatingActionButton: FloatingActionButton.extended(onPressed: _addEntry, icon: const Icon(Icons.add), label: const Text('New entry')),
+  );
+}
