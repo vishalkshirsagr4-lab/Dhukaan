@@ -31,7 +31,7 @@ function db(env) {
   return createClient({url:env.TURSO_DATABASE_URL,authToken:env.TURSO_AUTH_TOKEN});
 }
 async function issueToken(env, merchant) {
-  const payload = b64(encoder.encode(JSON.stringify({sub:String(merchant.id),email:merchant.email,exp:Math.floor(Date.now()/1000)+60*60*24*30})));
+  const payload = b64(encoder.encode(JSON.stringify({sub:String(merchant.id),name:merchant.name||"",mobile:merchant.mobile||"",email:Number(merchant.has_email??1)===1?merchant.email:null,exp:Math.floor(Date.now()/1000)+60*60*24*30})));
   const input = "v1."+payload;
   return input+"."+await hmac(env.JWT_SECRET,input);
 }
@@ -56,25 +56,42 @@ async function route(request, env) {
   const url=new URL(request.url);
   if(request.method==="GET" && url.pathname==="/health") { const client=db(env); try { await client.execute("SELECT 1"); return json({ok:true,database:true,service:"dhukaan-api",protocol_version:1}); } finally { client.close(); } }
   if(request.method==="POST" && url.pathname==="/auth/register") {
-    const input=await body(request,16_000), email=String(input.email||"").trim().toLowerCase(), password=String(input.password||"");
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length<10 || password.length>128) return json({error:"Enter a valid email and a password of 10–128 characters."},400);
+    const input=await body(request,16_000);
+    const name=String(input.name||"").trim().replace(/\\s+/g," ");
+    const mobile=String(input.mobile||"").replace(/[^0-9]/g,"").replace(/^91(?=\\d{10}$)/,"");
+    const rawEmail=String(input.email||"").trim().toLowerCase();
+    const password=String(input.password||"");
+    if(name.length<2 || name.length>80) return json({error:"Enter a name between 2 and 80 characters."},400);
+    if(!/^\\d{10}$/.test(mobile)) return json({error:"Enter a valid 10-digit mobile number."},400);
+    if(rawEmail && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(rawEmail)) return json({error:"Enter a valid email address or leave it empty."},400);
+    if(password.length<10 || password.length>128) return json({error:"Password must be 10–128 characters."},400);
+    const storedEmail=rawEmail || ("noemail+"+mobile+"@accounts.dhukaan.invalid");
     const client=db(env), salt=b64(crypto.getRandomValues(new Uint8Array(16))), hash=await passwordHash(password,salt);
     try {
-      const result=await client.execute({sql:"INSERT INTO merchants(email,password_salt,password_hash,created_at) VALUES(?,?,?,?) RETURNING id,email",args:[email,salt,hash,new Date().toISOString()]});
+      const result=await client.execute({
+        sql:"INSERT INTO merchants(name,mobile,email,has_email,password_salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?) RETURNING id,name,mobile,email,has_email",
+        args:[name,mobile,storedEmail,rawEmail?1:0,salt,hash,new Date().toISOString()]
+      });
       const merchant=result.rows[0];
-      return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),email:merchant.email}},201);
+      return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),name:String(merchant.name),mobile:String(merchant.mobile),email:Number(merchant.has_email)===1?String(merchant.email):null}},201);
     } catch(error) {
-      if(String(error).toLowerCase().includes("unique")) return json({error:"An account with this email already exists. Sign in instead."},409);
+      if(String(error).toLowerCase().includes("unique")) return json({error:"This mobile number or email is already registered. Sign in instead."},409);
       throw error;
-    }
+    } finally { client.close(); }
   }
   if(request.method==="POST" && url.pathname==="/auth/login") {
-    const input=await body(request,16_000), email=String(input.email||"").trim().toLowerCase(), password=String(input.password||"");
-    const client=db(env), result=await client.execute({sql:"SELECT id,email,password_salt,password_hash FROM merchants WHERE email=?",args:[email]});
-    if(!result.rows.length) return json({error:"Email or password is incorrect."},401);
-    const merchant=result.rows[0], candidate=await passwordHash(password,String(merchant.password_salt));
-    if(candidate!==merchant.password_hash) return json({error:"Email or password is incorrect."},401);
-    return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),email:merchant.email}});
+    const input=await body(request,16_000);
+    const mobile=String(input.mobile||"").replace(/[^0-9]/g,"").replace(/^91(?=\\d{10}$)/,"");
+    const password=String(input.password||"");
+    if(!/^\\d{10}$/.test(mobile) || password.length<1 || password.length>128) return json({error:"Enter your registered 10-digit mobile number and password."},400);
+    const client=db(env);
+    try {
+      const result=await client.execute({sql:"SELECT id,name,mobile,email,has_email,password_salt,password_hash FROM merchants WHERE mobile=?",args:[mobile]});
+      if(!result.rows.length) return json({error:"Mobile number or password is incorrect."},401);
+      const merchant=result.rows[0], candidate=await passwordHash(password,String(merchant.password_salt));
+      if(candidate!==merchant.password_hash) return json({error:"Mobile number or password is incorrect."},401);
+      return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),name:String(merchant.name),mobile:String(merchant.mobile),email:Number(merchant.has_email)===1?String(merchant.email):null}});
+    } finally { client.close(); }
   }
   if(request.method==="GET" && url.pathname==="/backup") {
     const identity=await authenticate(request,env);
@@ -149,7 +166,7 @@ async function route(request, env) {
   if(request.method==="GET" && url.pathname==="/me") {
     const identity=await authenticate(request,env);
     if(!identity) return json({error:"Sign in required."},401);
-    return json({merchant:{id:Number(identity.sub),email:identity.email}});
+    return json({merchant:{id:Number(identity.sub),name:identity.name||"",mobile:identity.mobile||"",email:identity.email||null}});
   }
   return json({error:"Not found."},404);
 }
