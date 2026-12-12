@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
+import 'screens/inventory_page.dart';
+import 'screens/reports_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -85,6 +87,8 @@ class _DashboardPageState extends State<DashboardPage> {
       _home(),
       CustomersPage(onChanged: _refresh),
       LedgerPage(onChanged: _refresh),
+      const InventoryPage(),
+      const ReportsPage(),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -101,14 +105,35 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
         ],
       ),
-      body: _loading ? const Center(child: CircularProgressIndicator()) : pages[_tab],
-      bottomNavigationBar: NavigationBar(
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : LayoutBuilder(builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 700;
+              return Row(children: [
+                if (wide) NavigationRail(
+                  selectedIndex: _tab,
+                  onDestinationSelected: (value) => setState(() => _tab = value),
+                  labelType: NavigationRailLabelType.all,
+                  destinations: const [
+                    NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('Home')),
+                    NavigationRailDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: Text('Customers')),
+                    NavigationRailDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: Text('Khata')),
+                    NavigationRailDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: Text('Inventory')),
+                    NavigationRailDestination(icon: Icon(Icons.bar_chart_outlined), selectedIcon: Icon(Icons.bar_chart), label: Text('Reports')),
+                  ],
+                ),
+                Expanded(child: pages[_tab]),
+              ]);
+            }),
+      bottomNavigationBar: MediaQuery.sizeOf(context).width >= 700 ? null : NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (value) => setState(() => _tab = value),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Customers'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Khata'),
+          NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'Stock'),
+          NavigationDestination(icon: Icon(Icons.bar_chart_outlined), selectedIcon: Icon(Icons.bar_chart), label: 'Reports'),
         ],
       ),
     );
