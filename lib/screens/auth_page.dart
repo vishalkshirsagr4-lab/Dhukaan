@@ -12,9 +12,11 @@ class _AuthPageState extends State<AuthPage> {
   final _name = TextEditingController();
   final _mobile = TextEditingController();
   final _password = TextEditingController();
+  final _confirmPassword = TextEditingController();
   bool _register = true;
   bool _busy = false;
   bool _showPassword = false;
+  bool _showConfirmPassword = false;
   String? _error;
 
   static const _api = String.fromEnvironment(
@@ -27,6 +29,7 @@ class _AuthPageState extends State<AuthPage> {
     _name.dispose();
     _mobile.dispose();
     _password.dispose();
+    _confirmPassword.dispose();
     super.dispose();
   }
 
@@ -34,6 +37,7 @@ class _AuthPageState extends State<AuthPage> {
     final name = _name.text.trim();
     final mobile = _mobile.text.replaceAll(RegExp(r'\D'), '');
     final password = _password.text;
+    final confirmPassword = _confirmPassword.text;
 
     if (_register && name.length < 2) {
       setState(() => _error = 'Enter your full name.');
@@ -43,12 +47,14 @@ class _AuthPageState extends State<AuthPage> {
       setState(() => _error = 'Enter a valid 10-digit mobile number.');
       return;
     }
-    if (_register && password.length < 10) {
-      setState(() => _error = 'Password must contain at least 10 characters.');
+    if (password.length < (_register ? 10 : 1) || password.length > 128) {
+      setState(() => _error = _register
+          ? 'Password must contain 10–128 characters.'
+          : 'Enter your password (maximum 128 characters).');
       return;
     }
-    if (password.isEmpty || password.length > 128) {
-      setState(() => _error = 'Enter your password (maximum 128 characters).');
+    if (_register && confirmPassword != password) {
+      setState(() => _error = 'Passwords do not match.');
       return;
     }
 
@@ -127,12 +133,36 @@ class _AuthPageState extends State<AuthPage> {
                       helperText: _register ? 'Use at least 10 characters.' : null,
                       prefixIcon: const Icon(Icons.lock_outline),
                       suffixIcon: IconButton(
+                        tooltip: _showPassword ? 'Hide password' : 'Show password',
                         onPressed: () => setState(() => _showPassword = !_showPassword),
-                        icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                        icon: Icon(_showPassword ? Icons.visibility : Icons.visibility_off),
                       ),
                     ),
+                    maxLength: 128,
+                    onChanged: (_) { if (_error != null) setState(() => _error = null); },
                     onSubmitted: (_) => _busy ? null : _submit(),
                   ),
+                  if (_register) ...[
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _confirmPassword,
+                      obscureText: !_showConfirmPassword,
+                      autofillHints: const [AutofillHints.newPassword],
+                      maxLength: 128,
+                      decoration: InputDecoration(
+                        labelText: 'Confirm password *',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        counterText: '',
+                        suffixIcon: IconButton(
+                          tooltip: _showConfirmPassword ? 'Hide confirm password' : 'Show confirm password',
+                          onPressed: () => setState(() => _showConfirmPassword = !_showConfirmPassword),
+                          icon: Icon(_showConfirmPassword ? Icons.visibility : Icons.visibility_off),
+                        ),
+                      ),
+                      onChanged: (_) { if (_error != null) setState(() => _error = null); },
+                      onSubmitted: (_) => _busy ? null : _submit(),
+                    ),
+                  ],
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
@@ -153,6 +183,9 @@ class _AuthPageState extends State<AuthPage> {
                     onPressed: _busy ? null : () => setState(() {
                       _register = !_register;
                       _error = null;
+                      _confirmPassword.clear();
+                      _showPassword = false;
+                      _showConfirmPassword = false;
                     }),
                     child: Text(_register
                         ? 'Already have an account? Sign in'
