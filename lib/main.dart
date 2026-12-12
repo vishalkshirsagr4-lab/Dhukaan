@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
+import 'data/khata_calculations.dart';
 import 'screens/inventory_page.dart';
 import 'screens/auth_page.dart';
 import 'screens/voice_notes_page.dart';
@@ -556,11 +557,10 @@ class _LedgerPageState extends State<LedgerPage> {
         FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Save entry')),
       ],
     )));
-    final parsed = double.tryParse(amount.text.trim());
-    if (ok == true && parsed != null && parsed > 0 && parsed.isFinite) {
+    final paise = parseRupeesToPaise(amount.text);
+    if (ok == true && paise != null && paise > 0) {
       final db = await LocalDatabase.instance.database;
       final now = DateTime.now().toUtc().toIso8601String();
-      final paise = (parsed * 100).round();
       await db.transaction((txn) async {
         final id = await txn.insert('ledger_entries', {'customer_id': customerId, 'type': type, 'amount_paise': paise, 'note': note.text.trim(), 'created_at': now});
         await txn.insert('audit_log', {'entity_type': 'ledger_entry', 'entity_id': id, 'action': 'created', 'details': '$type:$paise', 'after_json': jsonEncode({'customer_id':customerId,'type':type,'amount_paise':paise}), 'created_at': now});
