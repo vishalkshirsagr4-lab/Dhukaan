@@ -110,6 +110,13 @@ class SyncService {
     final merchantId = (merchant['id'] as num).toInt();
     await local.setMerchantScope(merchantId);
     authState.value = true;
+    // Login must fetch the merchant's cloud records immediately. A network
+    // failure must not invalidate a successfully-created authentication session.
+    try {
+      await syncNow();
+    } catch (error) {
+      debugPrint('Initial Dhukaan cloud sync failed: $error');
+    }
   }
 
   Future<void> signOut() async {
