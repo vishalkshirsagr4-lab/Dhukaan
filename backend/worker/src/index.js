@@ -1,0 +1,112 @@
+import { createClient } from "@libsql/client/web";
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+});
+const cors = (response, origin) => {
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin || "*");
+  headers.set("access-control-allow-methods", "GET,POST,OPTIONS");
+  headers.set("access-control-allow-headers", "content-type,authorization");
+  headers.set("vary", "Origin");
+  return new Response(response.body, { status: response.status, headers });
+};
+const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const fromB64 = (value) => Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0));
+const encoder = new TextEncoder();
+async function hmac(secret, value) {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), {name:"HMAC",hash:"SHA-256"}, false, ["sign"]);
+  return b64(await crypto.subtle.sign("HMAC", key, encoder.encode(value)));
+}
+async function passwordHash(password, salt) {
+  const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  return b64(await crypto.subtle.deriveBits({name:"PBKDF2",salt:encoder.encode(salt),iterations:210000,hash:"SHA-256"}, material, 256));
+}
+function db(env) {
+  if (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN) throw new Error("Turso secrets are not configured.");
+  return createClient({url:env.TURSO_DATABASE_URL,authToken:env.TURSO_AUTH_TOKEN});
+}
+async function issueToken(env, merchant) {
+  const payload = b64(encoder.encode(JSON.stringify({sub:String(merchant.id),email:merchant.email,exp:Math.floor(Date.now()/1000)+60*60*24*30})));
+  const input = "v1."+payload;
+  return input+"."+await hmac(env.JWT_SECRET,input);
+}
+async function authenticate(request, env) {
+  const token = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i,"");
+  const parts=token.split(".");
+  if(parts.length!==3 || parts[0]!=="v1") return null;
+  const expected=await hmac(env.JWT_SECRET,parts[0]+"."+parts[1]);
+  if(expected!==parts[2]) return null;
+  try {
+    const payload=JSON.parse(new TextDecoder().decode(fromB64(parts[1])));
+    if(!payload.sub || payload.exp < Math.floor(Date.now()/1000)) return null;
+    return payload;
+  } catch { return null; }
+}
+async function body(request, max=256_000) {
+  const text=await request.text();
+  if(text.length>max) throw new Error("Request body is too large.");
+  return JSON.parse(text);
+}
+async function route(request, env) {
+  const url=new URL(request.url);
+  if(request.method==="GET" && url.pathname==="/health") return json({ok:true,service:"dhukaan-api",protocol_version:1});
+  if(request.method==="POST" && url.pathname==="/auth/register") {
+    const input=await body(request,16_000), email=String(input.email||"").trim().toLowerCase(), password=String(input.password||"");
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length<10 || password.length>128) return json({error:"Enter a valid email and a password of 10–128 characters."},400);
+    const client=db(env), salt=b64(crypto.getRandomValues(new Uint8Array(16))), hash=await passwordHash(password,salt);
+    try {
+      const result=await client.execute({sql:"INSERT INTO merchants(email,password_salt,password_hash,created_at) VALUES(?,?,?,?) RETURNING id,email",args:[email,salt,hash,new Date().toISOString()]});
+      const merchant=result.rows[0];
+      return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),email:merchant.email}},201);
+    } catch(error) {
+      if(String(error).toLowerCase().includes("unique")) return json({error:"An account with this email already exists. Sign in instead."},409);
+      throw error;
+    }
+  }
+  if(request.method==="POST" && url.pathname==="/auth/login") {
+    const input=await body(request,16_000), email=String(input.email||"").trim().toLowerCase(), password=String(input.password||"");
+    const client=db(env), result=await client.execute({sql:"SELECT id,email,password_salt,password_hash FROM merchants WHERE email=?",args:[email]});
+    if(!result.rows.length) return json({error:"Email or password is incorrect."},401);
+    const merchant=result.rows[0], candidate=await passwordHash(password,String(merchant.password_salt));
+    if(candidate!==merchant.password_hash) return json({error:"Email or password is incorrect."},401);
+    return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),email:merchant.email}});
+  }
+  if(request.method==="POST" && url.pathname==="/sync/batch") {
+    const identity=await authenticate(request,env);
+    if(!identity) return json({error:"Sign in required."},401);
+    const input=await body(request);
+    if(input.protocol_version!==1 || !Array.isArray(input.operations) || input.operations.length>50) return json({error:"Expected protocol_version 1 and at most 50 operations."},400);
+    const client=db(env), accepted=[], conflicts=[];
+    const tx=await client.transaction("write");
+    try {
+      for(const op of input.operations) {
+        if(!op || typeof op.operation_id!=="string" || op.operation_id.length<8 || op.operation_id.length>160 || typeof op.entity_type!=="string" || typeof op.operation!=="string" || !op.payload || typeof op.payload!=="object") {
+          conflicts.push({operation_id:String(op?.operation_id||""),remote:{reason:"invalid_operation"}}); continue;
+        }
+        const prior=await tx.execute({sql:"SELECT operation_id FROM mutation_receipts WHERE merchant_id=? AND operation_id=?",args:[identity.sub,op.operation_id]});
+        if(prior.rows.length) { accepted.push(op.operation_id); continue; }
+        const result=await tx.execute({sql:"INSERT INTO merchant_mutations(merchant_id,operation_id,entity_type,entity_id,operation,payload_json,client_created_at,received_at) VALUES(?,?,?,?,?,?,?,?)",args:[identity.sub,op.operation_id,op.entity_type,String(op.entity_id??""),op.operation,JSON.stringify(op.payload),String(op.created_at??""),new Date().toISOString()]});
+        await tx.execute({sql:"INSERT INTO mutation_receipts(merchant_id,operation_id,mutation_id,created_at) VALUES(?,?,?,?)",args:[identity.sub,op.operation_id,Number(result.lastInsertRowid),new Date().toISOString()]});
+        accepted.push(op.operation_id);
+      }
+      await tx.commit();
+    } catch(error) { await tx.rollback(); throw error; }
+    finally { tx.close(); client.close(); }
+    return json({accepted,conflicts});
+  }
+  if(request.method==="GET" && url.pathname==="/me") {
+    const identity=await authenticate(request,env);
+    if(!identity) return json({error:"Sign in required."},401);
+    return json({merchant:{id:Number(identity.sub),email:identity.email}});
+  }
+  return json({error:"Not found."},404);
+}
+export default {
+  async fetch(request,env) {
+    const origin=request.headers.get("origin");
+    if(request.method==="OPTIONS") return cors(new Response(null,{status:204}),origin);
+    try { return cors(await route(request,env),origin); }
+    catch(error) { console.error("Dhukaan API error",error); return cors(json({error:"Server error. Check Worker logs."},500),origin); }
+  }
+};
