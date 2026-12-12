@@ -164,6 +164,130 @@ class SyncService {
     });
   }
 
+  Future<int> _pullRemoteRecords(String base, String token) async {
+    final response = await http.get(
+      Uri.parse(base).resolve('/sync/pull?limit=5000'),
+      headers: {'authorization': 'Bearer $token'},
+    ).timeout(const Duration(seconds: 30));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError('Cloud download returned HTTP ${response.statusCode}.');
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic> || decoded['records'] is! List) {
+      throw const FormatException('Invalid cloud download response.');
+    }
+    final records = (decoded['records'] as List).whereType<Map>().toList();
+    final db = await local.database;
+    var applied = 0;
+    await db.transaction((txn) async {
+      for (final record in records) {
+        final type = record['entity_type']?.toString();
+        final payload = record['payload'];
+        if (payload is! Map) continue;
+        final data = Map<String, Object?>.from(payload);
+        switch (type) {
+          case 'customer':
+            if (data['id'] is num && data['name'] is String) {
+              await txn.insert('customers', {
+                'id': (data['id'] as num).toInt(),
+                'name': data['name'],
+                'phone': data['phone']?.toString() ?? '',
+                'created_at': data['created_at']?.toString() ??
+                    record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
+              }, conflictAlgorithm: ConflictAlgorithm.replace);
+              applied++;
+            }
+            break;
+          case 'product':
+            if (data['id'] is num && data['name'] is String) {
+              await txn.insert('products', {
+                'id': (data['id'] as num).toInt(),
+                'name': data['name'],
+                'sku': data['sku']?.toString() ?? '',
+                'unit': data['unit']?.toString() ?? 'pcs',
+                'price_paise': (data['price_paise'] as num?)?.toInt() ?? 0,
+                'stock_qty': (data['stock_qty'] as num?)?.toDouble() ?? 0,
+                'low_stock_threshold': (data['low_stock_threshold'] as num?)?.toDouble() ?? 5,
+                'is_active': (data['is_active'] as num?)?.toInt() ?? 1,
+                'updated_at': data['updated_at']?.toString() ??
+                    record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
+              }, conflictAlgorithm: ConflictAlgorithm.replace);
+              applied++;
+            }
+            break;
+          case 'ledger_entry':
+            if (data['id'] is num && data['customer_id'] is num &&
+                await txn.query('customers', where: 'id=?',
+                    whereArgs: [(data['customer_id'] as num).toInt()], limit: 1).then((rows) => rows.isNotEmpty)) {
+              await txn.insert('ledger_entries', {
+                'id': (data['id'] as num).toInt(),
+                'customer_id': (data['customer_id'] as num).toInt(),
+                'type': data['type']?.toString() ?? 'credit',
+                'amount_paise': (data['amount_paise'] as num?)?.toInt() ?? 0,
+                'note': data['note']?.toString() ?? '',
+                'created_at': data['created_at']?.toString() ??
+                    record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
+              }, conflictAlgorithm: ConflictAlgorithm.replace);
+              applied++;
+            }
+            break;
+          case 'stock':
+            final productId = (data['product_id'] as num?)?.toInt();
+            final after = (data['after_qty'] as num?)?.toDouble();
+            if (productId != null && after != null && after >= 0) {
+              await txn.update('products', {
+                'stock_qty': after,
+                'updated_at': record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
+              }, where: 'id=?', whereArgs: [productId]);
+              applied++;
+            }
+            break;
+          case 'bill':
+            final billUid = data['bill_uid']?.toString();
+            if (billUid != null && billUid.isNotEmpty) {
+              final billId = await txn.insert('bills', {
+                'bill_uid': billUid,
+                'customer_id': (data['customer_id'] as num?)?.toInt(),
+                'subtotal_paise': (data['subtotal_paise'] as num?)?.toInt() ?? 0,
+                'paid_paise': (data['paid_paise'] as num?)?.toInt() ?? 0,
+                'note': data['note']?.toString() ?? '',
+                'created_at': data['created_at']?.toString() ??
+                    record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
+              }, conflictAlgorithm: ConflictAlgorithm.replace);
+              final saved = await txn.query('bills', columns: ['id'],
+                  where: 'bill_uid=?', whereArgs: [billUid], limit: 1);
+              final actualBillId = saved.isEmpty ? billId : saved.first['id'] as int;
+              await txn.delete('bill_items', where: 'bill_id=?', whereArgs: [actualBillId]);
+              final items = data['items'];
+              if (items is List) {
+                for (final raw in items.whereType<Map>()) {
+                  final productId = (raw['product_id'] as num?)?.toInt();
+                  if (productId == null) continue;
+                  final products = await txn.query('products', where: 'id=?',
+                      whereArgs: [productId], limit: 1);
+                  if (products.isEmpty) continue;
+                  final quantity = (raw['quantity'] as num?)?.toDouble() ?? 0;
+                  final price = (raw['unit_price_paise'] as num?)?.toInt() ?? 0;
+                  if (quantity <= 0) continue;
+                  await txn.insert('bill_items', {
+                    'bill_id': actualBillId,
+                    'product_id': productId,
+                    'product_name': products.first['name'],
+                    'quantity': quantity,
+                    'unit_price_paise': price,
+                    'line_total_paise': (price * quantity).round(),
+                  }, conflictAlgorithm: ConflictAlgorithm.replace);
+                }
+              }
+              applied++;
+            }
+            break;
+        }
+      }
+    });
+    return applied;
+  }
+
   Future<SyncResult> syncNow() async {
     final base = await endpoint();
     if (base == null) throw StateError('Cloud sync is not configured.');
@@ -180,6 +304,7 @@ class SyncService {
       limit: 50,
     );
     if (pending.isEmpty) {
+      await _pullRemoteRecords(base, token);
       return const SyncResult(sent: 0, synced: 0, conflicts: 0, failed: 0);
     }
 
@@ -254,6 +379,8 @@ class SyncService {
         );
       }
     });
+
+    await _pullRemoteRecords(base, token);
 
     final conflictIds = conflicts
         .map((item) => item['operation_id']?.toString() ?? '').toSet();
