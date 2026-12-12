@@ -1,0 +1,36 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'local_database.dart';
+
+class SyncResult { const SyncResult({required this.sent,required this.synced,required this.conflicts,required this.failed}); final int sent,synced,conflicts,failed; }
+
+/// Client for the documented Dhukaan batch-sync contract. The remote service
+/// must enforce UNIQUE(operation_id) in a transaction before acknowledging.
+class SyncService {
+  SyncService._(); static final instance=SyncService._();
+  final local=LocalDatabase.instance;
+  Future<String?> endpoint() async {final db=await local.database;final r=await db.query('app_settings',where:'key=?',whereArgs:['sync_endpoint'],limit:1);return r.isEmpty?null:r.first['value'] as String;}
+  Future<void> saveEndpoint(String value) async {final uri=Uri.tryParse(value.trim());if(uri==null||!uri.hasScheme||(uri.scheme!='https'&&uri.scheme!='http')||uri.host.isEmpty)throw ArgumentError('Enter a valid http or https URL.');final db=await local.database;await db.insert('app_settings',{'key':'sync_endpoint','value':value.trim()},conflictAlgorithm:ConflictAlgorithm.replace);}
+  Future<SyncResult> syncNow() async {
+    final base=await endpoint();if(base==null||base.isEmpty)throw StateError('Set your sync server URL first.');
+    final db=await local.database;final pending=await db.query('sync_queue',where:"status IN ('pending','retry')",orderBy:'created_at ASC',limit:50);
+    if(pending.isEmpty)return const SyncResult(sent:0,synced:0,conflicts:0,failed:0);
+    final operations=pending.map((r)=>{'operation_id':r['operation_id'],'entity_type':r['entity_type'],'entity_id':r['entity_id'],'operation':r['operation'],'payload':jsonDecode(r['payload_json'] as String),'created_at':r['created_at']}).toList();
+    final response=await http.post(Uri.parse(base).resolve('/sync/batch'),headers:{'content-type':'application/json'},body:jsonEncode({'protocol_version':1,'operations':operations})).timeout(const Duration(seconds:25));
+    if(response.statusCode==409){await _recordConflicts(db,pending, response.body);return SyncResult(sent:pending.length,synced:0,conflicts:pending.length,failed:0);}
+    if(response.statusCode<200||response.statusCode>=300){await _markRetry(db,pending,'HTTP ${response.statusCode}: ${response.body}');throw StateError('Sync server returned HTTP ${response.statusCode}.');}
+    final decoded=jsonDecode(response.body) as Map<String,dynamic>;
+    final accepted=(decoded['accepted'] as List? ?? const []).map((e)=>e.toString()).toSet();
+    final conflicts=(decoded['conflicts'] as List? ?? const []).whereType<Map>().toList();
+    final conflictIds=conflicts.map((e)=>e['operation_id'].toString()).toSet();
+    await db.transaction((txn) async {
+      for(final id in accepted){await txn.update('sync_queue',{'status':'synced','last_error':null},where:'operation_id=?',whereArgs:[id]);}
+      for(final item in conflicts){final id=item['operation_id'].toString();final localRow=pending.where((r)=>r['operation_id']==id).firstOrNull;if(localRow==null)continue;await txn.insert('sync_conflicts',{'operation_id':id,'entity_type':localRow['entity_type'],'entity_id':localRow['entity_id'],'local_json':localRow['payload_json'],'remote_json':jsonEncode(item['remote']??{}),'created_at':DateTime.now().toUtc().toIso8601String()});await txn.update('sync_queue',{'status':'conflict','last_error':'Server reported a version conflict'},where:'operation_id=?',whereArgs:[id]);}
+      for(final row in pending){final id=row['operation_id'] as String;if(!accepted.contains(id)&&!conflictIds.contains(id)){await txn.rawUpdate("UPDATE sync_queue SET attempts=attempts+1,status='retry',last_error=? WHERE operation_id=?",['No acknowledgement returned',id]);}}
+    });
+    final failed=pending.length-accepted.length-conflictIds.length;
+    return SyncResult(sent:pending.length,synced:accepted.length,conflicts:conflictIds.length,failed:failed<0?0:failed);
+  }
+  Future<void> _markRetry(Database db,List<Map<String,Object?>> rows,String error) async {await db.transaction((txn)async{for(final r in rows){await txn.rawUpdate("UPDATE sync_queue SET attempts=attempts+1,status='retry',last_error=? WHERE operation_id=?",[error,r['operation_id']]);}});}
+  Future<void> _recordConflicts(Database db,List<Map<String,Object?>> rows,String body) async {dynamic remote;try{remote=jsonDecode(body);}catch(_){remote={'body':body};}await db.transaction((txn)async{for(final r in rows){await txn.insert('sync_conflicts',{'operation_id':r['operation_id'],'entity_type':r['entity_type'],'entity_id':r['entity_id'],'local_json':r['payload_json'],'remote_json':jsonEncode(remote),'created_at':DateTime.now().toUtc().toIso8601String()});await txn.update('sync_queue',{'status':'conflict','last_error':'HTTP 409 conflict'},where:'operation_id=?',whereArgs:[r['operation_id']]);}});}
+}
