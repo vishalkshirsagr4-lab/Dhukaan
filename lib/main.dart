@@ -63,11 +63,14 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _checkSession() async {
-    // Dhukaan requires an interactive sign-in on every fresh app launch.
-    // This clears only the saved authentication session; merchant-specific
-    // SQLite database files are not deleted or modified.
-    await SyncService.instance.signOut();
-    if (mounted) setState(() => _checking = false);
+    // Restore the saved session locally. This does not require internet, and
+    // refreshAuthState selects the matching merchant-scoped SQLite database.
+    // A missing/invalid local session returns the user to the sign-in screen.
+    try {
+      await SyncService.instance.refreshAuthState();
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   @override
@@ -143,9 +146,13 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (_cloudBackupPreparing || !await SyncService.instance.isAuthenticated) return;
     _cloudBackupPreparing = true;
     try {
+      // The mutation inbox provides idempotent receipt tracking. The encrypted
+      // snapshot below is the recoverable copy of the actual local tables.
+      // Both are best-effort: network failures never block offline work.
+      await SyncService.instance.syncNow();
       await EncryptedBackupService.instance.automaticBackupIfSafe();
     } catch (_) {
-      // A failed network backup never blocks local business operations.
+      // Keep local writes available; the Sync screen can show/retry failures.
     } finally {
       _cloudBackupPreparing = false;
     }
