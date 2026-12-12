@@ -15,3 +15,6 @@ coverage/
 android/local.properties
 ios/Flutter/.last_build_id
 \n# Local secrets and environment files\n.env\n.env.*\n!.env.example\n.dev.vars\n
+# Generated Kotlin build errors
+android/.kotlin/
+
