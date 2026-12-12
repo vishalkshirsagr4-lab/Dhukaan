@@ -4,31 +4,32 @@
 
 Dhukaan is an Android-first Flutter application for neighborhood retailers. Its required MVP is defined by HackIgnite 1.0 problem statement PS05: offline customer credit, cash payments, inventory-linked billing, deterministic synchronization, payment reminders, financial summaries, and a complete audit history.
 
-## Current implementation
+## Implemented in the current feature branch
 
-- Flutter Material 3 dashboard
-- Customer create + search
-- Khata entries: credit given and payment received
-- Integer paise storage to avoid floating-point money errors
-- SQLite local persistence (works without internet)
-- Audit records for customer and ledger creation
-- Outstanding balance and today's credit summary
+- Flutter Material 3 dashboard, customer list/search and Khata entries
+- SQLite v2 schema with a non-destructive migration from the original v1 database
+- Products, stock movements, sales, sale items, payments, reminders and sync queue tables
+- Atomic local checkout: validates all stock, creates the bill, deducts inventory and records customer credit/payment in one SQLite transaction
+- Product creation, opening stock, stock adjustments and low-stock thresholds
+- Integer-paise money storage and database constraints
+- Customer and ledger mutations now enter a durable UUID-based sync outbox
+- Audit before/after JSON fields and event capture for customers, ledger, sales, payments and stock changes
+- Daily financial summary queries and shareable payment reminder drafts
+- Turso/libSQL Cloudflare Worker with merchant-scoped JWT validation, idempotent mutation journal and ordered pull cursor
+- Android CI workflow for analyze, tests, APK artifact and tag-based GitHub Releases
 
-## PS05 implementation status
+## Important remaining integration work
 
-The repository is an MVP starter, not yet the complete PS05 solution. The following are still required:
+This branch is an implementation milestone, not a production-complete multi-device system. Before calling all PS05 acceptance criteria complete:
 
-- Product catalogue, stock adjustments, low-stock thresholds and alerts
-- Billing with atomic stock deduction and customer-credit posting
-- Durable outbox with unique mutation IDs, timestamps, retry state and idempotent server processing
-- Turso cloud database accessed through a secure backend API (never embed the Turso auth token in the APK)
-- Deterministic conflict policy and visible conflict-resolution history
-- Editable, itemized payment reminder drafts
-- Daily/monthly cashflow and credit summaries
-- Complete audit history for sales, payments, stock changes, edits, sync events and conflict resolutions
-- Offline/restart/reconnect/duplicate-replay/conflict tests
+- Configure a real merchant authentication/short-lived JWT issuer and deploy the Worker with Turso secrets
+- Wire the app's sign-in/token provider and connectivity listener to `SyncService`
+- Apply downloaded remote events to local domain projections using explicit, tested conflict rules; currently they are safely retained in `remote_events` and are not blindly applied
+- Add full customer-credit checkout UI, searchable audit-history UI, and configurable local notifications for low stock/reminders
+- Add integration tests for airplane mode, force-stop/restart, duplicate packet replay, two-device stock edits and conflict resolution
+- Verify Android build and install on a physical device before the hackathon demo
 
-Do not describe cloud sync or the remaining features as complete until they are implemented and tested end-to-end.
+The sync API uses an append-only event journal. Unique (merchant_id, mutation_id) keys make retries idempotent; a server sequence gives deterministic event ordering. Do not claim multi-device conflict resolution until the client projection/merge rules and tests are complete.
 
 ## Run locally on Android
 
