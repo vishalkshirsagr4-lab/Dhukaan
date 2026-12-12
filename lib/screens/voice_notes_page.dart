@@ -155,6 +155,18 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
           'details': 'Voice transcript saved',
           'created_at': now,
         });
+        await txn.insert('sync_queue', {
+          'operation_id': 'voice-note-$id-${DateTime.now().microsecondsSinceEpoch}',
+          'entity_type': 'voice_note',
+          'entity_id': '$id',
+          'operation': 'create',
+          'payload_json': jsonEncode({
+            'id': id,
+            'transcript': transcript,
+            'language_code': _selectedLocale!,
+          }),
+          'created_at': now,
+        });
       });
       if (!mounted) return;
       _draft.clear();
