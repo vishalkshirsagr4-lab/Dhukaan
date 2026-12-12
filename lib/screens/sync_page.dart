@@ -211,25 +211,7 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Future<void> runSync() async {
-    if (endpoint == null || endpoint!.isEmpty) {
-      message('Cloud backup is not enabled in this app build yet.');
-      return;
-    }
-    setState(() => running = true);
-    try {
-      final result = await SyncService.instance.syncNow();
-      message(
-        'Sent ${result.sent} • Saved to cloud ${result.synced} • '
-        'Needs review ${result.conflicts} • Not confirmed ${result.failed}',
-      );
-    } catch (error) {
-      message(error.toString().replaceFirst('Bad state: ', ''));
-    } finally {
-      if (mounted) {
-        setState(() => running = false);
-        await refresh();
-      }
-    }
+    await uploadEncryptedBackup();
   }
 
   Future<void> inspectConflict(Map<String, Object?> conflict) async {
@@ -298,7 +280,7 @@ class _SyncPageState extends State<SyncPage> {
                   : 'Saved safely on this device',
               subtitle: cloudReady
                   ? (authenticated
-                      ? 'Your account is signed in. You can send pending changes when online.'
+                      ? 'Your account is signed in. Encrypted backup and restore are available.'
                       : 'Sign in to enable account-based backup.')
                   : 'Your customers, khata, stock and bills continue working offline. Cloud backup will appear here when enabled for this app.',
               color: cloudReady ? const Color(0xFF146B55) : const Color(0xFF64748B),
@@ -405,7 +387,7 @@ class _SyncPageState extends State<SyncPage> {
             const SizedBox(height: 14),
             Row(
               children: [
-                Expanded(child: _metric(context, 'Pending', pending.length.toString(), Icons.cloud_upload_outlined)),
+                Expanded(child: _metric(context, 'Local queue', pending.length.toString(), Icons.phone_android_outlined)),
                 const SizedBox(width: 10),
                 Expanded(child: _metric(context, 'Needs review', conflicts.length.toString(), Icons.rule_folder_outlined)),
               ],
@@ -418,7 +400,7 @@ class _SyncPageState extends State<SyncPage> {
                 icon: running
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.sync_rounded),
-                label: Text(running ? 'Backing up…' : 'Back up now'),
+                label: Text(running ? 'Backing up…' : 'Encrypted backup now'),
               ),
             ),
             const SizedBox(height: 22),
