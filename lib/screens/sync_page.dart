@@ -126,18 +126,28 @@ class _SyncPageState extends State<SyncPage> {
     }
     setState(() => running = true);
     try {
-      var key = await EncryptedBackupService.instance.savedRecoveryKey;
-      if (key == null) {
-        key = await EncryptedBackupService.instance.createRecoveryKey();
-      }
+      // Check the cloud first. Never generate a new key when an encrypted
+      // snapshot already exists: doing so could overwrite data that this
+      // device can no longer decrypt.
       final hasEncryptedCopy = await EncryptedBackupService.instance.hasCloudSnapshot();
+      var key = await EncryptedBackupService.instance.savedRecoveryKey;
+
+      if (hasEncryptedCopy && key == null) {
+        throw StateError(
+          'An encrypted cloud backup already exists, but this device does not have its recovery key. '
+          'Do not create a new key or upload yet. Choose Restore encrypted backup and enter the original recovery key first.',
+        );
+      }
+
       if (!hasEncryptedCopy) {
+        key ??= await EncryptedBackupService.instance.createRecoveryKey();
         final saved = await _showRecoveryKey(key);
         if (!saved) {
           message('Backup paused. Save the recovery key before creating your first encrypted cloud copy.');
           return;
         }
       }
+
       await EncryptedBackupService.instance.uploadSnapshot();
       message('Encrypted backup saved successfully.');
     } catch (error) {
