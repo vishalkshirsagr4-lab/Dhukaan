@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../data/local_database.dart';
@@ -135,7 +136,7 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
           'entity_type': 'voice_note',
           'entity_id': '$id',
           'operation': 'create',
-          'payload_json': '{"id":$id,"transcript":${_jsonString(transcript)},"language_code":${_jsonString(_selectedLocale!)},"created_at":${_jsonString(now)}}',
+          'payload_json': jsonEncode({'id': id, 'transcript': transcript, 'language_code': _selectedLocale!, 'created_at': now}),
           'created_at': now,
         });
       });
@@ -152,13 +153,6 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
     }
   }
 
-  String _jsonString(String value) {
-    return value
-        .replaceAll(r'\', r'\\')
-        .replaceAll('"', r'\"')
-        .replaceAll('\n', r'\n')
-        .replaceAll('\r', r'\r');
-  }
 
   String _languageLabel(String id) {
     final lower = id.toLowerCase();
