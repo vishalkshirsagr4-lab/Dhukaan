@@ -104,24 +104,34 @@ class MerchantRepository {
     final now = DateTime.now().toUtc().toIso8601String();
     final uid = _operationId();
     return db.transaction((txn) async {
+      // Aggregate repeated product lines before stock validation. This prevents
+      // two individually-valid lines from overselling the same stock.
+      final quantities = <int, double>{};
+      for (final line in lines) {
+        if (!line.quantity.isFinite || line.quantity <= 0) {
+          throw ArgumentError('Quantity must be a positive finite number.');
+        }
+        quantities.update(line.productId, (value) => value + line.quantity,
+          ifAbsent: () => line.quantity);
+      }
       var subtotal = 0;
       final resolved = <Map<String, Object?>>[];
-      for (final line in lines) {
-        if (line.quantity <= 0) throw ArgumentError('Quantity must be positive.');
+      for (final entry in quantities.entries) {
         final rows = await txn.query('products',
-          where: 'id=? AND is_active=1', whereArgs: [line.productId], limit: 1);
+          where: 'id=? AND is_active=1', whereArgs: [entry.key], limit: 1);
         if (rows.isEmpty) throw StateError('A selected product is unavailable.');
         final product = rows.first;
         final stock = (product['stock_qty'] as num).toDouble();
-        if (stock < line.quantity) {
+        final quantity = entry.value;
+        if (stock < quantity) {
           throw StateError('Insufficient stock for ${product['name']}.');
         }
         final price = product['price_paise'] as int;
-        final lineTotal = (price * line.quantity).round();
+        final lineTotal = (price * quantity).round();
         subtotal += lineTotal;
-        resolved.add({'product': product, 'quantity': line.quantity,
+        resolved.add({'product': product, 'quantity': quantity,
           'price': price, 'line_total': lineTotal, 'before': stock,
-          'after': stock - line.quantity});
+          'after': stock - quantity});
       }
       if (paidPaise > subtotal) {
         throw ArgumentError('Payment cannot exceed the bill total.');
@@ -198,6 +208,7 @@ class MerchantRepository {
 
   Future<Map<String, int>> dailySummary(DateTime day) async {
     final db = await _local.database;
+    // Timestamps are stored in UTC; convert local midnight boundaries to UTC.
     final start = DateTime(day.year, day.month, day.day).toUtc().toIso8601String();
     final end = DateTime(day.year, day.month, day.day + 1).toUtc().toIso8601String();
     final bills = await db.rawQuery('''SELECT
