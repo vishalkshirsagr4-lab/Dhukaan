@@ -52,6 +52,30 @@ async function body(request, max=256_000) {
   if(text.length>max) throw new Error("Request body is too large.");
   return JSON.parse(text);
 }
+async function authRateLimited(client, mobile, env) {
+  const now = Math.floor(Date.now() / 1000);
+  const rateKey = await hmac(env.JWT_SECRET, "auth-mobile:" + mobile);
+  const result = await client.execute({
+    sql: `INSERT INTO auth_rate_limits(rate_key, attempts, window_started_at)
+      VALUES(?, 1, ?)
+      ON CONFLICT(rate_key) DO UPDATE SET
+        attempts = CASE WHEN window_started_at <= ? THEN 1 ELSE attempts + 1 END,
+        window_started_at = CASE WHEN window_started_at <= ? THEN ? ELSE window_started_at END
+      RETURNING attempts`,
+    args: [rateKey, now, now - 900, now - 900, now]
+  });
+  return Number(result.rows[0]?.attempts ?? 0) > 5;
+}
+function constantTimeEqual(left, right) {
+  const a = encoder.encode(String(left));
+  const b = encoder.encode(String(right));
+  let difference = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    difference |= (a[i] || 0) ^ (b[i] || 0);
+  }
+  return difference === 0;
+}
 async function route(request, env) {
   const url=new URL(request.url);
   if(request.method==="GET" && url.pathname==="/health") { const client=db(env); try { await client.execute("SELECT 1"); return json({ok:true,database:true,service:"dhukaan-api",protocol_version:1}); } finally { client.close(); } }
@@ -68,6 +92,9 @@ async function route(request, env) {
     const storedEmail=rawEmail || ("noemail+"+mobile+"@accounts.dhukaan.invalid");
     const client=db(env), salt=b64(crypto.getRandomValues(new Uint8Array(16))), hash=await passwordHash(password,salt);
     try {
+      if (await authRateLimited(client, mobile, env)) {
+        return json({error:"Too many account attempts. Try again after 15 minutes."},429);
+      }
       const result=await client.execute({
         sql:"INSERT INTO merchants(name,mobile,email,has_email,password_salt,password_hash,created_at) VALUES(?,?,?,?,?,?,?) RETURNING id,name,mobile,email,has_email",
         args:[name,mobile,storedEmail,rawEmail?1:0,salt,hash,new Date().toISOString()]
@@ -75,7 +102,7 @@ async function route(request, env) {
       const merchant=result.rows[0];
       return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),name:String(merchant.name),mobile:String(merchant.mobile),email:Number(merchant.has_email)===1?String(merchant.email):null}},201);
     } catch(error) {
-      if(String(error).toLowerCase().includes("unique")) return json({error:"This mobile number or email is already registered. Sign in instead."},409);
+      if(String(error).toLowerCase().includes("unique")) return json({error:"This mobile number is already registered. Sign in instead."},409);
       throw error;
     } finally { client.close(); }
   }
@@ -86,10 +113,13 @@ async function route(request, env) {
     if(!/^\d{10}$/.test(mobile) || password.length<1 || password.length>128) return json({error:"Enter your registered 10-digit mobile number and password."},400);
     const client=db(env);
     try {
+      if (await authRateLimited(client, mobile, env)) {
+        return json({error:"Too many sign-in attempts. Try again after 15 minutes."},429);
+      }
       const result=await client.execute({sql:"SELECT id,name,mobile,email,has_email,password_salt,password_hash FROM merchants WHERE mobile=?",args:[mobile]});
       if(!result.rows.length) return json({error:"Mobile number or password is incorrect."},401);
       const merchant=result.rows[0], candidate=await passwordHash(password,String(merchant.password_salt));
-      if(candidate!==merchant.password_hash) return json({error:"Mobile number or password is incorrect."},401);
+      if(!constantTimeEqual(candidate,merchant.password_hash)) return json({error:"Mobile number or password is incorrect."},401);
       return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),name:String(merchant.name),mobile:String(merchant.mobile),email:Number(merchant.has_email)===1?String(merchant.email):null}});
     } finally { client.close(); }
   }
