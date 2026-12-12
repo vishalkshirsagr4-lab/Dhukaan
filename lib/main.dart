@@ -199,7 +199,7 @@ class _DashboardPageState extends State<DashboardPage> {
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Offline-first storage', style: TextStyle(fontWeight: FontWeight.w800)),
               SizedBox(height: 4),
-              Text('Customer and khata records are stored on this device. Cloud sync will be added in a later milestone.'),
+              Text('Customer and khata records are stored on this device. The app stores changes locally and can send an authenticated sync queue to your configured Cloudflare Worker.'),
             ])),
           ]),
         )),
