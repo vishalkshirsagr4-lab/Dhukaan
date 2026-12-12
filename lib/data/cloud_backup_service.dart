@@ -10,6 +10,7 @@ enum CloudBootstrapResult { restored, uploadedLocal, remoteAvailable }
 class CloudBackupService {
   CloudBackupService._();
   static final instance = CloudBackupService._();
+  bool _automaticBackupAllowed = false;
   static const _secure = FlutterSecureStorage();
   static const _apiBaseUrl = String.fromEnvironment(
     'DHUKAAN_API_BASE_URL',
@@ -57,7 +58,10 @@ class CloudBackupService {
   Future<CloudBootstrapResult> afterAuthentication() async {
     final remote = await _getRemote();
     if (remote['exists'] == true) {
-      if (await _hasLocalData) return CloudBootstrapResult.remoteAvailable;
+      if (await _hasLocalData) {
+        _automaticBackupAllowed = false;
+        return CloudBootstrapResult.remoteAvailable;
+      }
       final snapshot = remote['snapshot'];
       if (snapshot is! Map) {
         throw const FormatException('Cloud backup contents are invalid.');
@@ -65,6 +69,7 @@ class CloudBackupService {
       await LocalDatabase.instance.importCloudSnapshot(
         Map<String, Object?>.from(snapshot),
       );
+      _automaticBackupAllowed = true;
       return CloudBootstrapResult.restored;
     }
     await backupNow();
@@ -87,8 +92,16 @@ class CloudBackupService {
       throw StateError(error?.toString() ??
           'Cloud backup failed (${response.statusCode}).');
     }
+    _automaticBackupAllowed = true;
     return DateTime.tryParse(decoded['updated_at']?.toString() ?? '') ??
         DateTime.now().toUtc();
+  }
+
+  Future<void> automaticBackupIfSafe() async {
+    if (!_automaticBackupAllowed) return;
+    final token = await _secure.read(key: 'dhukaan_access_token');
+    if (token == null || token.isEmpty) return;
+    await backupNow();
   }
 
   Future<DateTime> restoreNow() async {
@@ -99,6 +112,7 @@ class CloudBackupService {
     await LocalDatabase.instance.importCloudSnapshot(
       Map<String, Object?>.from(remote['snapshot'] as Map),
     );
+    _automaticBackupAllowed = true;
     return DateTime.tryParse(remote['updated_at']?.toString() ?? '') ??
         DateTime.now().toUtc();
   }
