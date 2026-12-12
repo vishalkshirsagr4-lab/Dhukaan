@@ -178,25 +178,45 @@ async function route(request, env) {
   if(request.method==="POST" && url.pathname==="/sync/batch") {
     const identity=await authenticate(request,env);
     if(!identity) return json({error:"Sign in required."},401);
-    const input=await body(request);
+    const input=await body(request,1_000_000);
     if(input.protocol_version!==1 || !Array.isArray(input.operations) || input.operations.length>50) return json({error:"Expected protocol_version 1 and at most 50 operations."},400);
     const client=db(env), accepted=[], conflicts=[];
     const tx=await client.transaction("write");
     try {
       for(const op of input.operations) {
-        if(!op || typeof op.operation_id!=="string" || op.operation_id.length<8 || op.operation_id.length>160 || typeof op.entity_type!=="string" || typeof op.operation!=="string" || !op.payload || typeof op.payload!=="object") {
+        if(!op || typeof op.operation_id!=="string" || op.operation_id.length<8 || op.operation_id.length>160 || !["customer","ledger_entry","product","stock","bill"].includes(op.entity_type) || !["create","update","adjust"].includes(op.operation) || !op.payload || typeof op.payload!=="object" || Array.isArray(op.payload)) {
           conflicts.push({operation_id:String(op?.operation_id||""),remote:{reason:"invalid_operation"}}); continue;
         }
         const prior=await tx.execute({sql:"SELECT operation_id FROM mutation_receipts WHERE merchant_id=? AND operation_id=?",args:[identity.sub,op.operation_id]});
         if(prior.rows.length) { accepted.push(op.operation_id); continue; }
-        const result=await tx.execute({sql:"INSERT INTO merchant_mutations(merchant_id,operation_id,entity_type,entity_id,operation,payload_json,client_created_at,received_at) VALUES(?,?,?,?,?,?,?,?)",args:[identity.sub,op.operation_id,op.entity_type,String(op.entity_id??""),op.operation,JSON.stringify(op.payload),String(op.created_at??""),new Date().toISOString()]});
-        await tx.execute({sql:"INSERT INTO mutation_receipts(merchant_id,operation_id,mutation_id,created_at) VALUES(?,?,?,?)",args:[identity.sub,op.operation_id,Number(result.lastInsertRowid),new Date().toISOString()]});
+        const entityId=String(op.entity_id??op.payload.id??op.payload.product_id??"");
+        if(!entityId) { conflicts.push({operation_id:op.operation_id,remote:{reason:"missing_entity_id"}}); continue; }
+        const now=new Date().toISOString();
+        await tx.execute({
+          sql:"INSERT INTO merchant_sync_records(merchant_id,entity_type,entity_id,payload_json,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(merchant_id,entity_type,entity_id) DO UPDATE SET payload_json=excluded.payload_json,updated_at=excluded.updated_at",
+          args:[identity.sub,op.entity_type,entityId,JSON.stringify(op.payload),now]
+        });
+        const result=await tx.execute({
+          sql:"INSERT INTO merchant_mutations(merchant_id,operation_id,entity_type,entity_id,operation,payload_json,client_created_at,received_at) VALUES(?,?,?,?,?,?,?,?)",
+          args:[identity.sub,op.operation_id,op.entity_type,entityId,op.operation,JSON.stringify(op.payload),String(op.created_at??""),now]
+        });
+        await tx.execute({sql:"INSERT INTO mutation_receipts(merchant_id,operation_id,mutation_id,created_at) VALUES(?,?,?,?)",args:[identity.sub,op.operation_id,Number(result.lastInsertRowid),now]});
         accepted.push(op.operation_id);
       }
       await tx.commit();
     } catch(error) { await tx.rollback(); throw error; }
     finally { tx.close(); client.close(); }
     return json({accepted,conflicts});
+  }
+  if(request.method==="GET" && url.pathname==="/sync/pull") {
+    const identity=await authenticate(request,env);
+    if(!identity) return json({error:"Sign in required."},401);
+    const limit=Math.min(5000,Math.max(1,Number(url.searchParams.get("limit")||"5000")));
+    const client=db(env);
+    try {
+      const result=await client.execute({sql:"SELECT entity_type,entity_id,payload_json,updated_at FROM merchant_sync_records WHERE merchant_id=? ORDER BY updated_at ASC LIMIT ?",args:[identity.sub,limit]});
+      return json({records:result.rows.map(row=>({entity_type:String(row.entity_type),entity_id:String(row.entity_id),payload:JSON.parse(String(row.payload_json)),updated_at:String(row.updated_at)}))});
+    } finally { client.close(); }
   }
   if(request.method==="POST" && url.pathname==="/backup/snapshot") {
     const identity=await authenticate(request,env);
