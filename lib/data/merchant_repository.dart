@@ -8,6 +8,36 @@ class BillLine {
   final double quantity;
 }
 
+
+/// Calculate one displayed/saved bill line in integer paise.
+/// Rounding is deliberately performed per bill line, not after combining
+/// quantities for the same product.
+int calculateBillLineTotalPaise({
+  required int unitPricePaise,
+  required double quantity,
+}) {
+  if (unitPricePaise < 0 || !quantity.isFinite || quantity <= 0) {
+    throw ArgumentError('Bill line price and quantity must be valid.');
+  }
+  return (unitPricePaise * quantity).round();
+}
+
+int calculateBillSubtotalPaise(
+  Iterable<BillLine> lines,
+  Map<int, int> unitPricesPaise,
+) {
+  var subtotal = 0;
+  for (final line in lines) {
+    final price = unitPricesPaise[line.productId];
+    if (price == null) throw StateError('A selected product is unavailable.');
+    subtotal += calculateBillLineTotalPaise(
+      unitPricePaise: price,
+      quantity: line.quantity,
+    );
+  }
+  return subtotal;
+}
+
 /// Transaction-safe local operations used by inventory and billing screens.
 /// No network call is required for any method in this repository.
 class MerchantRepository {
@@ -114,7 +144,7 @@ class MerchantRepository {
         quantities.update(line.productId, (value) => value + line.quantity,
           ifAbsent: () => line.quantity);
       }
-      var subtotal = 0;
+      final unitPrices = <int, int>{};
       final resolved = <Map<String, Object?>>[];
       for (final entry in quantities.entries) {
         final rows = await txn.query('products',
@@ -127,12 +157,18 @@ class MerchantRepository {
           throw StateError('Insufficient stock for ${product['name']}.');
         }
         final price = product['price_paise'] as int;
-        final lineTotal = (price * quantity).round();
-        subtotal += lineTotal;
+        unitPrices[entry.key] = price;
+        final lineTotal = lines
+            .where((line) => line.productId == entry.key)
+            .fold<int>(0, (sum, line) => sum + calculateBillLineTotalPaise(
+              unitPricePaise: price,
+              quantity: line.quantity,
+            ));
         resolved.add({'product': product, 'quantity': quantity,
           'price': price, 'line_total': lineTotal, 'before': stock,
           'after': stock - quantity});
       }
+      final subtotal = calculateBillSubtotalPaise(lines, unitPrices);
       if (paidPaise > subtotal) {
         throw ArgumentError('Payment cannot exceed the bill total.');
       }
