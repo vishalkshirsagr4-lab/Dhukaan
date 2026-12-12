@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'dart:convert';
+import 'dart:async';
 import 'package:intl/intl.dart';
 import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
@@ -9,6 +10,8 @@ import 'screens/audit_page.dart';
 import 'screens/reminders_page.dart';
 import 'screens/sync_page.dart';
 import 'screens/reports_page.dart';
+import 'data/sync_service.dart';
+import 'data/cloud_backup_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,18 +49,65 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage> {
+class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserver {
   int _tab = 0;
   int _receivable = 0;
   int _customers = 0;
   int _todaySales = 0;
   bool _loading = true;
+  Timer? _cloudBackupTimer;
+  bool _cloudBackupPreparing = false;
   final _money = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
+    _prepareCloudBackup();
+    _cloudBackupTimer = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) => _runAutomaticCloudBackup(),
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _cloudBackupTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _runAutomaticCloudBackup();
+    }
+  }
+
+  Future<void> _prepareCloudBackup() async {
+    if (_cloudBackupPreparing || !await SyncService.instance.isAuthenticated) return;
+    _cloudBackupPreparing = true;
+    try {
+      await CloudBackupService.instance.afterAuthentication();
+    } catch (_) {
+      // Offline use remains available; the Backup & Sync screen shows errors.
+    } finally {
+      _cloudBackupPreparing = false;
+    }
+  }
+
+  Future<void> _runAutomaticCloudBackup() async {
+    if (_cloudBackupPreparing || !await SyncService.instance.isAuthenticated) return;
+    _cloudBackupPreparing = true;
+    try {
+      await CloudBackupService.instance.automaticBackupIfSafe();
+    } catch (_) {
+      // A failed network backup never blocks local business operations.
+    } finally {
+      _cloudBackupPreparing = false;
+    }
   }
 
   Future<void> _refresh() async {

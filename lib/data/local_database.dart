@@ -96,6 +96,84 @@ class LocalDatabase {
       conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
+  /// Export merchant-owned business records for account-based cloud backup.
+  /// Infrastructure settings and authentication tokens are deliberately excluded.
+  Future<Map<String, Object?>> exportCloudSnapshot() async {
+    final db = await database;
+    const tables = [
+      'customers',
+      'ledger_entries',
+      'products',
+      'stock_movements',
+      'bills',
+      'bill_items',
+      'audit_log',
+    ];
+    final data = <String, Object?>{};
+    for (final table in tables) {
+      data[table] = await db.query(table);
+    }
+    return {
+      'schema_version': 1,
+      'exported_at': DateTime.now().toUtc().toIso8601String(),
+      'tables': data,
+    };
+  }
+
+  /// Replace local business records with a validated cloud snapshot atomically.
+  Future<void> importCloudSnapshot(Map<String, Object?> snapshot) async {
+    if (snapshot['schema_version'] != 1 || snapshot['tables'] is! Map) {
+      throw const FormatException('Unsupported Dhukaan backup format.');
+    }
+    final tables = Map<String, dynamic>.from(snapshot['tables'] as Map);
+    const expected = [
+      'customers',
+      'ledger_entries',
+      'products',
+      'stock_movements',
+      'bills',
+      'bill_items',
+      'audit_log',
+    ];
+    for (final table in expected) {
+      final rows = tables[table];
+      if (rows is! List || rows.any((row) => row is! Map)) {
+        throw FormatException('Backup is missing valid $table records.');
+      }
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete('bill_items');
+      await txn.delete('stock_movements');
+      await txn.delete('ledger_entries');
+      await txn.delete('bills');
+      await txn.delete('products');
+      await txn.delete('customers');
+      await txn.delete('audit_log');
+      for (final table in [
+        'customers',
+        'products',
+        'ledger_entries',
+        'bills',
+        'bill_items',
+        'stock_movements',
+        'audit_log',
+      ]) {
+        final rows = (tables[table] as List).cast<Map>();
+        for (final raw in rows) {
+          await txn.insert(
+            table,
+            Map<String, Object?>.from(raw),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+      // Pending operations belong to the previous local copy, not the restored snapshot.
+      await txn.delete('sync_queue');
+      await txn.delete('sync_conflicts');
+    });
+  }
+
   Future<void> enqueue(DatabaseExecutor txn, {
     required String operationId, required String entityType,
     required String entityId, required String operation,

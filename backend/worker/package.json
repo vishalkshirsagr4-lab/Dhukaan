@@ -3,7 +3,16 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy", "db:local": "wrangler d1 migrations apply dhukaan --local" },
-  "dependencies": { "@libsql/client": "^0.15.15" },
-  "devDependencies": { "wrangler": "^4.0.0" }
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:local": "wrangler d1 migrations apply dhukaan --local",
+    "db:migrate": "node scripts/apply-migrations.mjs"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.15.15"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
 }

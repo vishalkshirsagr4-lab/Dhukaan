@@ -50,7 +50,7 @@ async function body(request, max=256_000) {
 }
 async function route(request, env) {
   const url=new URL(request.url);
-  if(request.method==="GET" && url.pathname==="/health") return json({ok:true,service:"dhukaan-api",protocol_version:1});
+  if(request.method==="GET" && url.pathname==="/health") { const client=db(env); try { await client.execute("SELECT 1"); return json({ok:true,database:true,service:"dhukaan-api",protocol_version:1}); } finally { client.close(); } }
   if(request.method==="POST" && url.pathname==="/auth/register") {
     const input=await body(request,16_000), email=String(input.email||"").trim().toLowerCase(), password=String(input.password||"");
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length<10 || password.length>128) return json({error:"Enter a valid email and a password of 10–128 characters."},400);
@@ -71,6 +71,29 @@ async function route(request, env) {
     const merchant=result.rows[0], candidate=await passwordHash(password,String(merchant.password_salt));
     if(candidate!==merchant.password_hash) return json({error:"Email or password is incorrect."},401);
     return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),email:merchant.email}});
+  }
+  if(request.method==="GET" && url.pathname==="/backup") {
+    const identity=await authenticate(request,env);
+    if(!identity) return json({error:"Sign in required."},401);
+    const client=db(env);
+    try {
+      const result=await client.execute({sql:"SELECT snapshot_json,updated_at FROM merchant_backups WHERE merchant_id=?",args:[identity.sub]});
+      if(!result.rows.length) return json({exists:false});
+      return json({exists:true,snapshot:JSON.parse(String(result.rows[0].snapshot_json)),updated_at:result.rows[0].updated_at});
+    } finally { client.close(); }
+  }
+  if(request.method==="PUT" && url.pathname==="/backup") {
+    const identity=await authenticate(request,env);
+    if(!identity) return json({error:"Sign in required."},401);
+    const input=await body(request,900_000);
+    if(input.version!==1 || !input.snapshot || typeof input.snapshot!=="object" || Array.isArray(input.snapshot)) return json({error:"Invalid backup format."},400);
+    const snapshotJson=JSON.stringify(input.snapshot);
+    if(snapshotJson.length>800_000) return json({error:"Backup is too large. Split or reduce the data before retrying."},413);
+    const client=db(env), now=new Date().toISOString();
+    try {
+      await client.execute({sql:"INSERT INTO merchant_backups(merchant_id,snapshot_json,version,updated_at) VALUES(?,?,1,?) ON CONFLICT(merchant_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,version=excluded.version,updated_at=excluded.updated_at",args:[identity.sub,snapshotJson,now]});
+      return json({ok:true,updated_at:now,bytes:snapshotJson.length});
+    } finally { client.close(); }
   }
   if(request.method==="POST" && url.pathname==="/sync/batch") {
     const identity=await authenticate(request,env);
