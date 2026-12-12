@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'dart:convert';
 import 'dart:async';
 import 'package:intl/intl.dart';
@@ -111,7 +112,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     _refresh();
     _prepareCloudBackup();
     _cloudBackupTimer = Timer.periodic(
-      const Duration(minutes: 5),
+      const Duration(minutes: 1),
       (_) => _runAutomaticCloudBackup(),
     );
   }
