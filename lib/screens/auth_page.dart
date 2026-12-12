@@ -11,7 +11,6 @@ class AuthPage extends StatefulWidget {
 class _AuthPageState extends State<AuthPage> {
   final _name = TextEditingController();
   final _mobile = TextEditingController();
-  final _email = TextEditingController();
   final _password = TextEditingController();
   bool _register = true;
   bool _busy = false;
@@ -27,7 +26,6 @@ class _AuthPageState extends State<AuthPage> {
   void dispose() {
     _name.dispose();
     _mobile.dispose();
-    _email.dispose();
     _password.dispose();
     super.dispose();
   }
@@ -35,7 +33,6 @@ class _AuthPageState extends State<AuthPage> {
   Future<void> _submit() async {
     final name = _name.text.trim();
     final mobile = _mobile.text.replaceAll(RegExp(r'\D'), '');
-    final email = _email.text.trim();
     final password = _password.text;
 
     if (_register && name.length < 2) {
@@ -68,7 +65,6 @@ class _AuthPageState extends State<AuthPage> {
         password: password,
         register: _register,
         name: name,
-        email: email.isEmpty ? null : email,
       );
       // AuthGate observes SyncService.authState and opens the dashboard.
     } catch (error) {
@@ -124,18 +120,6 @@ class _AuthPageState extends State<AuthPage> {
                       counterText: '',
                     ),
                   ),
-                  if (_register) ...[
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _email,
-                      keyboardType: TextInputType.emailAddress,
-                      autocorrect: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Email (optional)',
-                        prefixIcon: Icon(Icons.mail_outline),
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 14),
                   TextField(
                     controller: _password,
