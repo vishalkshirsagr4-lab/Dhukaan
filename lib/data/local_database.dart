@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -8,12 +9,35 @@ class LocalDatabase {
   LocalDatabase._();
   static final LocalDatabase instance = LocalDatabase._();
   Database? _database;
+  int? _merchantScope;
+
+  /// Switch to an isolated SQLite file for the authenticated merchant.
+  /// The pre-account dhukaan.db is claimed by the first account on this device
+  /// so existing local records are preserved rather than discarded.
+  Future<void> setMerchantScope(int? merchantId) async {
+    if (_merchantScope == merchantId) return;
+    final open = _database;
+    _database = null;
+    if (open != null) await open.close();
+    _merchantScope = merchantId;
+    if (merchantId == null) return;
+
+    final root = await getDatabasesPath();
+    final target = File(p.join(root, 'dhukaan_merchant_$merchantId.db'));
+    if (await target.exists()) return;
+    final legacy = File(p.join(root, 'dhukaan.db'));
+    final claimed = File(p.join(root, 'dhukaan_legacy_claimed.marker'));
+    if (await legacy.exists() && !await claimed.exists()) {
+      await legacy.rename(target.path);
+      await claimed.writeAsString('$merchantId');
+    }
+  }
 
   Future<Database> get database async {
     if (_database != null) return _database!;
     final root = await getDatabasesPath();
     _database = await openDatabase(
-      p.join(root, 'dhukaan.db'),
+      p.join(root, _merchantScope == null ? 'dhukaan.db' : 'dhukaan_merchant_${_merchantScope!}.db'),
       version: 2,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async => _createSchema(db),
