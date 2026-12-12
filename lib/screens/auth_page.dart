@@ -43,11 +43,6 @@ class _AuthPageState extends State<AuthPage> {
       setState(() => _error = 'Enter a valid 10-digit mobile number.');
       return;
     }
-    if (_register && email.isNotEmpty &&
-        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
-      setState(() => _error = 'Enter a valid email address or leave it empty.');
-      return;
-    }
     if (_register && password.length < 10) {
       setState(() => _error = 'Password must contain at least 10 characters.');
       return;
