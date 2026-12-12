@@ -12,6 +12,8 @@ class SyncPage extends StatefulWidget {
 }
 
 class _SyncPageState extends State<SyncPage> {
+  final name = TextEditingController();
+  final mobile = TextEditingController();
   final email = TextEditingController();
   final password = TextEditingController();
   bool loading = true;
@@ -30,6 +32,8 @@ class _SyncPageState extends State<SyncPage> {
 
   @override
   void dispose() {
+    name.dispose();
+    mobile.dispose();
     email.dispose();
     password.dispose();
     super.dispose();
@@ -81,14 +85,16 @@ class _SyncPageState extends State<SyncPage> {
       message('Cloud backup is not enabled in this app build yet. Your data is still saved on this device.');
       return;
     }
-    if (email.text.trim().isEmpty || password.text.isEmpty) {
-      message('Enter your email and password.');
+    if (mobile.text.replaceAll(RegExp(r'\\D'), '').length != 10 || password.text.isEmpty || (register && name.text.trim().length < 2)) {
+      message('Enter your name (for registration), 10-digit mobile number and password.');
       return;
     }
     setState(() => running = true);
     try {
       await SyncService.instance.authenticate(
         baseUrl: endpoint!,
+        name: name.text,
+        mobile: mobile.text,
         email: email.text,
         password: password.text,
         register: register,
@@ -349,22 +355,39 @@ class _SyncPageState extends State<SyncPage> {
                       const SizedBox(height: 5),
                       Text(
                         register
-                            ? 'Use an email and a password of at least 10 characters.'
-                            : 'Sign in to continue backing up your shop records.',
+                            ? 'Name, mobile and password are required. Email is optional.'
+                            : 'Sign in with your registered mobile number and password.',
                         style: theme.textTheme.bodySmall,
                       ),
                       const SizedBox(height: 16),
+                      if (register) ...[
+                        TextField(
+                          controller: name,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: const InputDecoration(labelText: 'Full name *', prefixIcon: Icon(Icons.person_outline)),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       TextField(
-                        controller: email,
-                        keyboardType: TextInputType.emailAddress,
-                        autocorrect: false,
-                        decoration: const InputDecoration(labelText: 'Email address', prefixIcon: Icon(Icons.mail_outline)),
+                        controller: mobile,
+                        keyboardType: TextInputType.phone,
+                        maxLength: 10,
+                        decoration: const InputDecoration(labelText: 'Mobile number *', prefixIcon: Icon(Icons.phone_android), prefixText: '+91 ', counterText: ''),
                       ),
+                      if (register) ...[
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: email,
+                          keyboardType: TextInputType.emailAddress,
+                          autocorrect: false,
+                          decoration: const InputDecoration(labelText: 'Email (optional)', prefixIcon: Icon(Icons.mail_outline)),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       TextField(
                         controller: password,
                         obscureText: true,
-                        decoration: const InputDecoration(labelText: 'Password', prefixIcon: Icon(Icons.lock_outline)),
+                        decoration: InputDecoration(labelText: 'Password', helperText: register ? 'At least 10 characters.' : null, prefixIcon: const Icon(Icons.lock_outline)),
                       ),
                       const SizedBox(height: 16),
                       SizedBox(
