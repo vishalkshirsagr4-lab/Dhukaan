@@ -113,7 +113,12 @@ class SyncService {
     // Login must fetch the merchant's cloud records immediately. A network
     // failure must not invalidate a successfully-created authentication session.
     try {
-      await syncNow();
+      final base = await endpoint();
+      if (base != null) {
+        final remoteCount = await _pullRemoteRecords(base, token);
+        if (remoteCount == 0) await _enqueueLocalSnapshot();
+        await syncNow();
+      }
     } catch (error) {
       debugPrint('Initial Dhukaan cloud sync failed: $error');
     }
@@ -185,7 +190,6 @@ class SyncService {
     }
     final records = (decoded['records'] as List).whereType<Map>().toList();
     final db = await local.database;
-    var applied = 0;
     await db.transaction((txn) async {
       for (final record in records) {
         final type = record['entity_type']?.toString();
@@ -202,7 +206,6 @@ class SyncService {
                 'created_at': data['created_at']?.toString() ??
                     record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
               }, conflictAlgorithm: ConflictAlgorithm.replace);
-              applied++;
             }
             break;
           case 'product':
@@ -219,7 +222,7 @@ class SyncService {
                 'updated_at': data['updated_at']?.toString() ??
                     record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
               }, conflictAlgorithm: ConflictAlgorithm.replace);
-              applied++;
+
             }
             break;
           case 'ledger_entry':
@@ -235,7 +238,7 @@ class SyncService {
                 'created_at': data['created_at']?.toString() ??
                     record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
               }, conflictAlgorithm: ConflictAlgorithm.replace);
-              applied++;
+
             }
             break;
           case 'stock':
@@ -246,7 +249,7 @@ class SyncService {
                 'stock_qty': after,
                 'updated_at': record['updated_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
               }, where: 'id=?', whereArgs: [productId]);
-              applied++;
+
             }
             break;
           case 'bill':
@@ -286,13 +289,53 @@ class SyncService {
                   }, conflictAlgorithm: ConflictAlgorithm.replace);
                 }
               }
-              applied++;
+
             }
             break;
         }
       }
     });
-    return applied;
+    return records.length;
+  }
+
+  /// Seed cloud storage for shop data created before the sync queue existed.
+  Future<void> _enqueueLocalSnapshot() async {
+    final db = await local.database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    final customers = await db.query('customers');
+    final products = await db.query('products');
+    final ledger = await db.query('ledger_entries');
+    final bills = await db.query('bills');
+    final pending = await db.query('sync_queue', where: "status IN ('pending','retry')");
+    if (pending.isNotEmpty) return;
+    await db.transaction((txn) async {
+      Future<void> add(String type, String id, Map<String, Object?> payload) async {
+        await txn.insert('sync_queue', {
+          'operation_id': 'bootstrap-' + type + '-' + id,
+          'entity_type': type, 'entity_id': id, 'operation': 'create',
+          'payload_json': jsonEncode(payload), 'created_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      for (final row in customers) {
+        await add('customer', row['id'].toString(), Map<String, Object?>.from(row));
+      }
+      for (final row in products) {
+        await add('product', row['id'].toString(), Map<String, Object?>.from(row));
+      }
+      for (final row in ledger) {
+        await add('ledger_entry', row['id'].toString(), Map<String, Object?>.from(row));
+      }
+      for (final row in bills) {
+        final billId = row['id'] as int;
+        final items = await txn.query('bill_items', where: 'bill_id=?', whereArgs: [billId]);
+        final payload = Map<String, Object?>.from(row);
+        payload['items'] = items.map((item) => <String, Object?>{
+          'product_id': item['product_id'], 'quantity': item['quantity'],
+          'unit_price_paise': item['unit_price_paise'],
+        }).toList();
+        await add('bill', row['bill_uid'].toString(), payload);
+      }
+    });
   }
 
   Future<SyncResult> syncNow() async {
