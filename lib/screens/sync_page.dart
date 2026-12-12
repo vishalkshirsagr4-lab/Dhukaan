@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../data/local_database.dart';
 import '../data/sync_service.dart';
-import '../data/cloud_backup_service.dart';
+import '../data/encrypted_backup_service.dart';
 
 class SyncPage extends StatefulWidget {
   const SyncPage({super.key});
@@ -92,16 +93,18 @@ class _SyncPageState extends State<SyncPage> {
         password: password.text,
         register: register,
       );
-      final result = await CloudBackupService.instance.afterAuthentication();
+      final result = await EncryptedBackupService.instance.afterAuthentication();
       password.clear();
       await refresh();
       switch (result) {
-        case CloudBootstrapResult.restored:
-          message('Signed in. Your cloud shop data has been restored.');
-        case CloudBootstrapResult.uploadedLocal:
-          message('Account ready. Your existing shop data was backed up.');
-        case CloudBootstrapResult.remoteAvailable:
-          message('Signed in. A cloud backup exists; use Restore only after reviewing the warning.');
+        case EncryptedBootstrapResult.encryptedAvailable:
+          message('Signed in. An encrypted cloud backup is available. Restore it with your recovery key when needed.');
+        case EncryptedBootstrapResult.uploadedLocal:
+          message('Account ready. Your shop data was backed up with encryption.');
+        case EncryptedBootstrapResult.legacyBackupAvailable:
+          message('An older plaintext backup exists. It was left untouched; create a recovery key and make a separate encrypted backup.');
+        case EncryptedBootstrapResult.recoveryKeyRequired:
+          message('Account ready. Create and save a recovery key before your first encrypted backup.');
       }
     } catch (error) {
       message(error.toString().replaceFirst('Bad state: ', ''));
@@ -118,13 +121,22 @@ class _SyncPageState extends State<SyncPage> {
 
   Future<void> runSync() async {
     if (endpoint == null || endpoint!.isEmpty) {
-      message('Cloud backup is not enabled in this app build yet.');
+      message('Cloud backup is not configured in this app build.');
       return;
     }
     setState(() => running = true);
     try {
-      final savedAt = await CloudBackupService.instance.backupNow();
-      message('All shop records backed up successfully at ${savedAt.toLocal()}.');
+      var key = await EncryptedBackupService.instance.savedRecoveryKey;
+      if (key == null) {
+        key = await EncryptedBackupService.instance.createRecoveryKey();
+        final saved = await _showRecoveryKey(key);
+        if (!saved) {
+          message('Recovery key created but not confirmed as safely saved. Show it again before backing up.');
+          return;
+        }
+      }
+      await EncryptedBackupService.instance.uploadSnapshot();
+      message('Encrypted backup saved successfully.');
     } catch (error) {
       message(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -133,6 +145,53 @@ class _SyncPageState extends State<SyncPage> {
         await refresh();
       }
     }
+  }
+
+  Future<bool> _showRecoveryKey(String key) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Save your recovery key'),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('This key is required to decrypt your cloud backup on a new or reinstalled device. Dhukaan cannot recover it for you. Store it somewhere private and safe.'),
+              const SizedBox(height: 14),
+              SelectableText(key, style: const TextStyle(fontFamily: 'monospace')),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: key));
+                  if (dialogContext.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Recovery key copied. Store it safely.')));
+                  }
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy recovery key'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Not yet')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('I saved my key')),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> revealRecoveryKey() async {
+    final key = await EncryptedBackupService.instance.revealSavedRecoveryKey();
+    if (key == null) {
+      message('No recovery key exists on this device yet. Use Back up with encryption to create one.');
+      return;
+    }
+    await _showRecoveryKey(key);
   }
 
   Future<void> restoreCloudBackup() async {
@@ -157,11 +216,32 @@ class _SyncPageState extends State<SyncPage> {
       ),
     );
     if (confirmed != true) return;
+    final savedKey = await EncryptedBackupService.instance.savedRecoveryKey;
+    final keyController = TextEditingController(text: savedKey ?? '');
+    final recoveryKey = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Decrypt cloud backup'),
+        content: TextField(
+          controller: keyController,
+          minLines: 2,
+          maxLines: 3,
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: 'Recovery key', hintText: 'Paste your 32-byte Dhukaan recovery key'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, keyController.text.trim()), child: const Text('Continue')),
+        ],
+      ),
+    );
+    keyController.dispose();
+    if (recoveryKey == null || recoveryKey.isEmpty) return;
     setState(() => running = true);
     try {
-      final restoredAt = await CloudBackupService.instance.restoreNow();
+      await EncryptedBackupService.instance.restoreSnapshot(recoveryKey);
       await refresh();
-      message('Cloud backup restored from ${restoredAt.toLocal()}.');
+      message('Encrypted cloud backup restored successfully.');
     } catch (error) {
       message(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -235,7 +315,7 @@ class _SyncPageState extends State<SyncPage> {
                   : 'Saved safely on this device',
               subtitle: cloudReady
                   ? (authenticated
-                      ? 'Your account is connected. Your shop data is backed up to your cloud account.'
+                      ? 'Your account is connected. Encrypted backup is available after you save a recovery key.'
                       : 'Sign in to enable account-based backup.')
                   : 'Your customers, khata, stock and bills continue working offline. Cloud backup will appear here when enabled for this app.',
               color: cloudReady ? const Color(0xFF146B55) : const Color(0xFF64748B),
@@ -296,6 +376,20 @@ class _SyncPageState extends State<SyncPage> {
                   trailing: TextButton(onPressed: signOut, child: const Text('Sign out')),
                 ),
               ),
+            if (authenticated) ...[
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.key_rounded),
+                  title: const Text('Encrypted backup recovery key'),
+                  subtitle: const Text('Keep this key somewhere private. It is needed to restore backups on another device.'),
+                  trailing: TextButton(
+                    onPressed: running ? null : revealRecoveryKey,
+                    child: const Text('Show key'),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             Row(
               children: [
@@ -322,7 +416,7 @@ class _SyncPageState extends State<SyncPage> {
                 child: OutlinedButton.icon(
                   onPressed: running ? null : restoreCloudBackup,
                   icon: const Icon(Icons.cloud_download_outlined),
-                  label: const Text('Restore cloud backup'),
+                  label: const Text('Restore encrypted backup'),
                 ),
               ),
             ],
@@ -358,7 +452,7 @@ class _SyncPageState extends State<SyncPage> {
             ],
             const SizedBox(height: 18),
             Text(
-              'Automatic cloud backups run periodically while the app is open and when it goes into the background. Keep the app online periodically so the latest changes can upload.',
+              'Encrypted backups run periodically only after a recovery key is saved and an encrypted backup has been established. Older plaintext backups are not automatically restored or overwritten.',
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ],
