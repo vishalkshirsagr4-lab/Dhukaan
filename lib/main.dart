@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
 
 void main() {
@@ -55,8 +56,15 @@ class _DashboardPageState extends State<DashboardPage> {
   Future<void> _refresh() async {
     final db = await LocalDatabase.instance.database;
     final customers = Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM customers')) ?? 0;
-    final credit = Sqflite.firstIntValue(await db.rawQuery("SELECT COALESCE(SUM(amount_paise),0) FROM ledger_entries WHERE type='credit'")) ?? 0;
-    final payments = Sqflite.firstIntValue(await db.rawQuery("SELECT COALESCE(SUM(amount_paise),0) FROM ledger_entries WHERE type='payment'")) ?? 0;
+    final receivable = Sqflite.firstIntValue(await db.rawQuery('''
+      SELECT COALESCE(SUM(customer_balance), 0)
+      FROM (
+        SELECT SUM(CASE WHEN type='credit' THEN amount_paise ELSE -amount_paise END) AS customer_balance
+        FROM ledger_entries
+        GROUP BY customer_id
+      )
+      WHERE customer_balance > 0
+    ''')) ?? 0;
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final sales = Sqflite.firstIntValue(await db.rawQuery(
       "SELECT COALESCE(SUM(amount_paise),0) FROM ledger_entries WHERE type='credit' AND substr(created_at,1,10)=?",
@@ -65,7 +73,7 @@ class _DashboardPageState extends State<DashboardPage> {
     if (!mounted) return;
     setState(() {
       _customers = customers;
-      _receivable = credit - payments;
+      _receivable = receivable;
       _todaySales = sales;
       _loading = false;
     });
@@ -299,7 +307,7 @@ class _LedgerPageState extends State<LedgerPage> {
       title: const Text('New khata entry'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         DropdownButtonFormField<int>(
-          value: customerId,
+          initialValue: customerId,
           decoration: const InputDecoration(labelText: 'Customer'),
           items: _customers.map((c) => DropdownMenuItem(value: c['id'] as int, child: Text(c['name'] as String))).toList(),
           onChanged: (v) { if (v != null) setDialog(() => customerId = v); },
