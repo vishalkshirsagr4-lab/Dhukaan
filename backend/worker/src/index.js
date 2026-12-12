@@ -63,7 +63,7 @@ async function route(request, env) {
     const password=String(input.password||"");
     if(name.length<2 || name.length>80) return json({error:"Enter a name between 2 and 80 characters."},400);
     if(!/^\d{10}$/.test(mobile)) return json({error:"Enter a valid 10-digit mobile number."},400);
-    if(rawEmail && !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(rawEmail)) return json({error:"Enter a valid email address or leave it empty."},400);
+    if(rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) return json({error:"Enter a valid email address or leave it empty."},400);
     if(password.length<10 || password.length>128) return json({error:"Password must be 10–128 characters."},400);
     const storedEmail=rawEmail || ("noemail+"+mobile+"@accounts.dhukaan.invalid");
     const client=db(env), salt=b64(crypto.getRandomValues(new Uint8Array(16))), hash=await passwordHash(password,salt);
