@@ -17,7 +17,13 @@ class _BillingPageState extends State<BillingPage> {
   @override void dispose(){for(final l in lines){l.quantity.dispose();}paid.dispose();note.dispose();super.dispose();}
   Future<void> load() async {final db=await LocalDatabase.instance.database;final r=await Future.wait([db.query('products',where:'is_active=1 AND stock_qty>0',orderBy:'name COLLATE NOCASE'),db.query('customers',orderBy:'name COLLATE NOCASE')]);if(!mounted)return;setState((){products=r[0];customers=r[1];customerId=customers.isEmpty?null:customers.first['id'] as int;loading=false;});}
   Map<String,Object?>? product(int id){for(final p in products){if(p['id']==id)return p;}return null;}
-  int get total {var n=0;for(final l in lines){final p=product(l.productId);final q=double.tryParse(l.quantity.text)??0;if(p!=null&&q>0&&q.isFinite)n+=((p['price_paise'] as int)*q).round();}return n;}
+  int get total => calculateBillSubtotalPaise(
+    lines.map((line) => BillLine(
+      productId: line.productId,
+      quantity: double.tryParse(line.quantity.text.trim()) ?? 0,
+    )).where((line) => line.quantity.isFinite && line.quantity > 0),
+    {for (final item in products) item['id'] as int: item['price_paise'] as int},
+  );
   void msg(String s){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));}
   void addLine(){if(products.isEmpty){msg('Add products with stock first.');return;}setState(()=>lines.add(_BillDraft(products.first['id'] as int,TextEditingController(text:'1'))));}
   Future<void> saveBill() async {
