@@ -167,10 +167,8 @@ class EncryptedBackupService {
       _automaticBackupAllowed = false;
       return EncryptedBootstrapResult.legacyBackupAvailable;
     }
-    if (key != null) {
-      await uploadSnapshot();
-      return EncryptedBootstrapResult.uploadedLocal;
-    }
+    // Never create the first cloud copy silently. The UI must display the
+    // recovery key and obtain confirmation that the user saved it.
     _automaticBackupAllowed = false;
     return EncryptedBootstrapResult.recoveryKeyRequired;
   }
