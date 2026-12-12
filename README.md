@@ -2,93 +2,92 @@
 
 **Offline-first merchant credit ledger, inventory and billing app built with Flutter.**
 
-Dhukaan is an Android-first merchant app. It keeps business records in a local SQLite database so core workflows can continue without an internet connection.
+## Technology
 
-## Current features
+- Flutter / Dart with Material 3
+- SQLite via sqflite for local-first business records
+- Cloudflare Workers for the authenticated REST API
+- Turso / libSQL for merchant accounts and cloud backup snapshots
+- Flutter Secure Storage for the device access token
+- GitHub Actions for analysis, tests and Android APK builds
 
-- Customer records and searchable customer list.
-- Khata credit and payment entries; balances are calculated from the ledger.
-- Product catalogue, stock adjustments, and low-stock thresholds.
-- Billing with multiple products, partial payment, stock deduction, and optional customer credit.
-- Sales summaries, payment reminder drafts, and local audit history.
-- Local sync outbox with operation IDs, retry state, and conflict review UI.
-- Merchant registration/login UI and secure local storage for the session token.
-- Responsive navigation: navigation rail on wider screens and a compact five-item bottom bar on phones.
+## Account and cloud backup
 
-## Architecture
+Dhukaan uses an email + password merchant account. Passwords are salted and hashed in the Worker using PBKDF2; the app stores the returned bearer token in Flutter Secure Storage. The deployed API is configured as the default endpoint:
 
-- **Flutter:** Android-first client.
-- **Local database:** SQLite via sqflite; local data remains the working copy.
-- **Cloud API:** Cloudflare Worker in backend/worker.
-- **Cloud database:** Turso/libSQL.
-- **Authentication:** Worker registration/login endpoints issue a signed bearer token. The app stores it using Android secure storage.
+`https://dhukaan-api.vishalkshirsagr4.workers.dev`
 
-## Cloud setup is required
+The app remains usable offline. When signed in:
+- An empty installation checks for a cloud backup and restores it.
+- If an account has no cloud backup, existing local business records are uploaded as the initial backup.
+- If both the device and cloud already contain records, Dhukaan does not silently overwrite either copy; the user chooses whether to restore or back up.
+- A full snapshot contains customers, ledger entries, products, stock movements, bills, bill items and audit history.
+- The app attempts automatic snapshots periodically while open and when it moves to the background. The Backup & Sync screen also has manual backup and restore controls.
 
-The Worker source code and Turso migration are in this repository, but they are **not automatically deployed or configured** by building the APK.
+**Important:** automatic backup requires the app to have network access and enough time to finish the request. Keep the app online periodically and use **Back up now** before uninstalling or changing devices. A backup is not confirmed until the app reports success.
 
-Before cloud registration/login or sync can work, an operator must:
+## Backend setup
 
-1. Create or identify a Turso database.
-2. Apply backend/worker/migrations/0001_initial.sql to that database.
-3. Configure the Cloudflare Worker secrets TURSO_DATABASE_URL, TURSO_AUTH_TOKEN, and JWT_SECRET.
-4. Deploy backend/worker with Wrangler.
-5. Enter the deployed Worker base URL in the app's Sync screen.
+From `backend/worker`:
 
-See [backend/worker/README.md](backend/worker/README.md) for setup commands. Never commit real credentials or share them in chat.
-
-## Sync scope — important limitation
-
-The current Worker authenticates merchants and accepts batches into a merchant-scoped mutation inbox with idempotency receipts. It does **not** yet convert those queued mutations into queryable cloud customer, ledger, inventory, bill, or stock tables. It also does not provide downloading/snapshot sync to a second device or full version-based conflict resolution.
-
-Therefore:
-- Local SQLite remains the source of truth.
-- A successful batch acknowledgement is not proof that a second device can see the business records.
-- Do not rely on the cloud inbox as a complete backup.
-- Keep independent local backups and test with sample data until full replication is implemented.
-
-## Privacy and production readiness
-
-Customer phone numbers are currently stored as plain text in local SQLite. Database encryption, field-level protection, account recovery, email verification, production rate limiting, and complete multi-device sync still need work. Use sample data during development; do not treat this build as production-ready for sensitive merchant/customer records.
-
-## Development
-
-```bash
-flutter pub get
-flutter analyze
-flutter test
-flutter run
+```powershell
+npm install
 ```
 
-From backend/worker:
+Apply all Turso migrations. Set credentials only in your local PowerShell session; do not commit them:
 
-```bash
-npm install
-npm run dev
+```powershell
+$env:TURSO_DATABASE_URL = Read-Host "Turso database URL"
+$secure = Read-Host "Turso auth token" -AsSecureString
+$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try {
+  $env:TURSO_AUTH_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+  npm run db:migrate
+} finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+  Remove-Item Env:TURSO_DATABASE_URL -ErrorAction SilentlyContinue
+  Remove-Item Env:TURSO_AUTH_TOKEN -ErrorAction SilentlyContinue
+}
+```
+
+Configure Cloudflare Worker secrets (enter values only at Wrangler's local prompt):
+
+```powershell
+npx wrangler secret put TURSO_DATABASE_URL
+npx wrangler secret put TURSO_AUTH_TOKEN
+npx wrangler secret put JWT_SECRET
 npm run deploy
 ```
 
-GitHub Actions runs Flutter analysis, tests, and an Android debug APK build on pushes to main. The APK is uploaded as a workflow artifact; it is not automatically installed on a physical device.
+The existing deployment already has the three secrets configured; do not rotate them unless required. After applying the new migration and deploying, check:
 
-## Branch policy
+`https://dhukaan-api.vishalkshirsagr4.workers.dev/health`
 
-Active implementation branch: main.
+A healthy response should include `"database": true`.
 
-
-## App-side cloud configuration
-
-The merchant-facing **Backup & sync** screen does not ask shop owners for a Cloudflare Worker URL or database settings. Configure the API base URL at build time after the Worker has been deployed:
+## Local development
 
 ```powershell
-flutter build apk --release --dart-define=DHUKAAN_API_BASE_URL=https://YOUR-WORKER-URL.workers.dev
+flutter pub get
+flutter analyze
+flutter test
+flutter run --dart-define=DHUKAAN_API_BASE_URL=https://dhukaan-api.vishalkshirsagr4.workers.dev
 ```
 
-For a local debug build:
+Release APK:
 
 ```powershell
-flutter run --dart-define=DHUKAAN_API_BASE_URL=https://YOUR-WORKER-URL.workers.dev
+flutter build apk --release --dart-define=DHUKAAN_API_BASE_URL=https://dhukaan-api.vishalkshirsagr4.workers.dev
 ```
 
-Replace the example host with the actual deployed Worker URL. Never put Turso credentials, JWT secrets, or database tokens in Flutter code or `--dart-define`; those remain server-side Worker secrets. If the API URL is not supplied, Dhukaan stays usable in local/offline mode and clearly reports that cloud backup is not enabled in that build.
+## Current scope and limitations
 
-This configuration removes infrastructure setup from the shop owner's workflow; it does not provision Cloudflare or Turso automatically. The API must first be deployed and tested by the project owner. Current server-side sync is still a mutation inbox, not full restore or multi-device replication.
+- Cloud backup is a per-merchant JSON snapshot, not yet a row-level multi-device replication engine. Avoid editing the same account concurrently on multiple devices.
+- The current account system does not yet provide email verification, password reset/recovery, MFA, refresh-token rotation, or production-grade rate limiting. A verified email delivery provider and additional security work are needed before public production launch.
+- The snapshot API currently caps each backup at approximately 800 KB. Larger shops need chunked backups or normalized cloud tables.
+- Local customer phone numbers are stored in SQLite without database encryption. Use test data until encryption and privacy controls are added.
+- Keep a separate backup until restore has been tested on a second clean installation.
+
+## Repository policy
+
+Active branch: `main`.
