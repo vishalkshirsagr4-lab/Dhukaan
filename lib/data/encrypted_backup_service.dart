@@ -36,6 +36,7 @@ class EncryptedBackupService {
     'ledger_entries',
     'stock_movements',
     'audit_log',
+    'voice_notes',
     'sync_queue',
     'sync_conflicts',
   ];
@@ -47,6 +48,7 @@ class EncryptedBackupService {
     'sync_conflicts',
     'sync_queue',
     'audit_log',
+    'voice_notes',
     'products',
     'customers',
   ];
@@ -86,7 +88,7 @@ class EncryptedBackupService {
     }
     return {
       'format_version': 1,
-      'database_schema_version': 2,
+      'database_schema_version': 3,
       'created_at': DateTime.now().toUtc().toIso8601String(),
       'tables': tables,
     };
@@ -241,10 +243,12 @@ class EncryptedBackupService {
 
     final snapshot = jsonDecode(utf8.decode(clearText));
     if (snapshot is! Map || snapshot['format_version'] != 1 ||
-        snapshot['database_schema_version'] != 2 || snapshot['tables'] is! Map) {
+        ![2, 3].contains(snapshot['database_schema_version']) || snapshot['tables'] is! Map) {
       throw const FormatException('The decrypted backup is not a supported Dhukaan database snapshot.');
     }
-    final rawTables = snapshot['tables'] as Map;
+    final rawTables = Map<String, dynamic>.from(snapshot['tables'] as Map);
+    // Version-2 backups predate voice notes; restore them with an empty table.
+    rawTables.putIfAbsent('voice_notes', () => <Map<String, Object?>>[]);
     for (final table in _tables) {
       if (rawTables[table] is! List) {
         throw FormatException('Backup is missing the $table table. No local data was changed.');
