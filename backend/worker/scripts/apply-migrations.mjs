@@ -12,6 +12,7 @@ const client = createClient({ url, authToken });
 const migrations = [
   "migrations/0001_initial.sql",
   "migrations/0002_merchant_backups.sql",
+  "migrations/0003_encrypted_snapshots.sql",
 ];
 
 try {
