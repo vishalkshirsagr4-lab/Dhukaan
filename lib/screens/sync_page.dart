@@ -180,7 +180,9 @@ class _SyncPageState extends State<SyncPage> {
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: key));
                   if (dialogContext.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Recovery key copied. Store it safely.')));
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      const SnackBar(content: Text('Recovery key copied. Store it safely.')),
+                    );
                   }
                 },
                 icon: const Icon(Icons.copy),
@@ -230,6 +232,7 @@ class _SyncPageState extends State<SyncPage> {
     );
     if (confirmed != true) return;
     final savedKey = await EncryptedBackupService.instance.savedRecoveryKey;
+    if (!mounted) return;
     final keyController = TextEditingController(text: savedKey ?? '');
     final recoveryKey = await showDialog<String>(
       context: context,
