@@ -19,7 +19,11 @@ class _ReportsPageState extends State<ReportsPage> {
     final repo=MerchantRepository.instance;
     final results=await Future.wait([repo.dailySummary(_day),repo.lowStockProducts()]);
     if(!mounted)return;
-    setState(()=>{_summary=results[0] as Map<String,int>,_low=results[1] as List<Map<String,Object?>>,_loading=false});
+    setState(() {
+      _summary = results[0] as Map<String, int>;
+      _low = results[1] as List<Map<String, Object?>>;
+      _loading = false;
+    });
   }
   Future<void> _pickDay() async {
     final picked=await showDatePicker(context:context,initialDate:_day,firstDate:DateTime(2020),lastDate:DateTime.now());
