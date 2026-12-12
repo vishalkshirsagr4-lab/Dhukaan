@@ -11,7 +11,7 @@ import 'screens/reminders_page.dart';
 import 'screens/sync_page.dart';
 import 'screens/reports_page.dart';
 import 'data/sync_service.dart';
-import 'data/cloud_backup_service.dart';
+import 'data/encrypted_backup_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -90,7 +90,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (_cloudBackupPreparing || !await SyncService.instance.isAuthenticated) return;
     _cloudBackupPreparing = true;
     try {
-      await CloudBackupService.instance.afterAuthentication();
+      await EncryptedBackupService.instance.afterAuthentication();
     } catch (_) {
       // Offline use remains available; the Backup & Sync screen shows errors.
     } finally {
@@ -102,7 +102,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (_cloudBackupPreparing || !await SyncService.instance.isAuthenticated) return;
     _cloudBackupPreparing = true;
     try {
-      await CloudBackupService.instance.automaticBackupIfSafe();
+      await EncryptedBackupService.instance.automaticBackupIfSafe();
     } catch (_) {
       // A failed network backup never blocks local business operations.
     } finally {
