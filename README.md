@@ -73,3 +73,22 @@ GitHub Actions runs Flutter analysis, tests, and an Android debug APK build on p
 ## Branch policy
 
 Active implementation branch: main.
+
+
+## App-side cloud configuration
+
+The merchant-facing **Backup & sync** screen does not ask shop owners for a Cloudflare Worker URL or database settings. Configure the API base URL at build time after the Worker has been deployed:
+
+```powershell
+flutter build apk --release --dart-define=DHUKAAN_API_BASE_URL=https://YOUR-WORKER-URL.workers.dev
+```
+
+For a local debug build:
+
+```powershell
+flutter run --dart-define=DHUKAAN_API_BASE_URL=https://YOUR-WORKER-URL.workers.dev
+```
+
+Replace the example host with the actual deployed Worker URL. Never put Turso credentials, JWT secrets, or database tokens in Flutter code or `--dart-define`; those remain server-side Worker secrets. If the API URL is not supplied, Dhukaan stays usable in local/offline mode and clearly reports that cloud backup is not enabled in that build.
+
+This configuration removes infrastructure setup from the shop owner's workflow; it does not provision Cloudflare or Turso automatically. The API must first be deployed and tested by the project owner. Current server-side sync is still a mutation inbox, not full restore or multi-device replication.
