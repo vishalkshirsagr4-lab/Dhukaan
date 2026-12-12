@@ -93,6 +93,38 @@ async function route(request, env) {
       return json({token:await issueToken(env,merchant),merchant:{id:Number(merchant.id),name:String(merchant.name),mobile:String(merchant.mobile),email:Number(merchant.has_email)===1?String(merchant.email):null}});
     } finally { client.close(); }
   }
+  if(request.method==="POST" && url.pathname==="/ai/assist") {
+    const identity=await authenticate(request,env);
+    if(!identity) return json({error:"Sign in required."},401);
+    if(!env.DEEPSEEK_API_KEY) return json({error:"AI assistance is not configured on the server yet."},503);
+    const input=await body(request,12_000);
+    const transcript=String(input.text||"").trim();
+    const language=String(input.language||"").slice(0,24);
+    if(!transcript || transcript.length>4_000) return json({error:"Enter text between 1 and 4,000 characters."},400);
+    const upstream=await fetch("https://api.deepseek.com/chat/completions",{
+      method:"POST",
+      headers:{"content-type":"application/json","authorization":"Bearer "+env.DEEPSEEK_API_KEY},
+      body:JSON.stringify({
+        model:"deepseek-flash",
+        thinking:{type:"disabled"},
+        temperature:0.2,
+        max_tokens:1200,
+        stream:false,
+        messages:[
+          {role:"system",content:"You help a small shop owner clean up a speech transcript. Correct transcription punctuation and obvious spelling only. Preserve the original language and script. Never invent or alter names, dates, quantities, prices, phone numbers, or financial amounts. Do not translate unless asked. Return only the corrected text."},
+          {role:"user",content:"Language locale: "+language+"\\nTranscript:\\n"+transcript}
+        ]
+      })
+    });
+    if(!upstream.ok) {
+      console.error("DeepSeek request failed",upstream.status);
+      return json({error:"AI assistance is temporarily unavailable. Try again later."},502);
+    }
+    const result=await upstream.json();
+    const corrected=result?.choices?.[0]?.message?.content;
+    if(typeof corrected!=="string" || !corrected.trim()) return json({error:"AI returned an empty response."},502);
+    return json({text:corrected.trim()});
+  }
   if(request.method==="GET" && url.pathname==="/backup") {
     const identity=await authenticate(request,env);
     if(!identity) return json({error:"Sign in required."},401);
