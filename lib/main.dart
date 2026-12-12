@@ -138,20 +138,62 @@ class _DashboardPageState extends State<DashboardPage> {
                 Expanded(child: pages[_tab]),
               ]);
             }),
-      bottomNavigationBar: MediaQuery.sizeOf(context).width >= 700 ? null : NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (value) => setState(() => _tab = value),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Customers'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Khata'),
-          NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'Stock'),
-          NavigationDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: 'Billing'),
-          NavigationDestination(icon: Icon(Icons.insert_chart_outlined), selectedIcon: Icon(Icons.insert_chart), label: 'Reports'),
-          NavigationDestination(icon: Icon(Icons.message_outlined), selectedIcon: Icon(Icons.message), label: 'Remind'),
-          NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'Audit'),
-          NavigationDestination(icon: Icon(Icons.sync), selectedIcon: Icon(Icons.sync), label: 'Sync'),
-        ],
+      bottomNavigationBar: MediaQuery.sizeOf(context).width >= 700
+          ? null
+          : NavigationBar(
+              // Keep the phone navigation focused. Secondary tools live in More.
+              selectedIndex: const [0, 1, 3, 4].contains(_tab) ? _tab == 4 ? 2 : _tab == 3 ? 3 : _tab : 4,
+              onDestinationSelected: (value) {
+                const destinations = [0, 1, 4, 3];
+                if (value < destinations.length) {
+                  setState(() => _tab = destinations[value]);
+                } else {
+                  _openMore();
+                }
+              },
+              destinations: const [
+                NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Home'),
+                NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Customers'),
+                NavigationDestination(icon: Icon(Icons.point_of_sale_outlined), selectedIcon: Icon(Icons.point_of_sale), label: 'Billing'),
+                NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'Stock'),
+                NavigationDestination(icon: Icon(Icons.grid_view_rounded), selectedIcon: Icon(Icons.grid_view), label: 'More'),
+              ],
+            ),
+    );
+  }
+
+  Future<void> _openMore() async {
+    final destinations = <({int index, String title, IconData icon, String subtitle})>[
+      (index: 2, title: 'Khata', icon: Icons.receipt_long_outlined, subtitle: 'Customer credit and payments'),
+      (index: 5, title: 'Reports', icon: Icons.insert_chart_outlined, subtitle: 'Sales and stock overview'),
+      (index: 6, title: 'Reminders', icon: Icons.message_outlined, subtitle: 'Prepare payment reminders'),
+      (index: 7, title: 'Activity', icon: Icons.history, subtitle: 'Audit history'),
+      (index: 8, title: 'Cloud sync', icon: Icons.sync, subtitle: 'Account and sync settings'),
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
+              child: Text('More tools', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            ),
+            for (final item in destinations)
+              ListTile(
+                leading: Icon(item.icon),
+                title: Text(item.title),
+                subtitle: Text(item.subtitle),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  setState(() => _tab = item.index);
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
