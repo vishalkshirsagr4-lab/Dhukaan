@@ -1,29 +1,57 @@
 # Dhukaan
 
-**Offline-first merchant credit ledger, inventory and billing app (Flutter).**
+**Offline-first merchant credit ledger, inventory and billing app built with Flutter.**
 
-Android-first Flutter app with SQLite local persistence. Core customer, Khata, inventory, billing, reports, reminders, audit and sync screens are available on `main`.
+Dhukaan is an Android-first merchant app. It keeps business records in a local SQLite database so core workflows can continue without an internet connection.
 
-## Implemented in the Flutter client
+## Current features
 
-- Customer create/search and Khata credit/payment entries (stored as integer paise).
-- SQLite local database and schema migration, so saved records remain available after app restart and without internet.
-- Product catalogue, opening stock, stock adjustment reasons and low-stock thresholds.
-- Bill creation with multiple products, partial/full payment and customer credit.
-- Bill, stock deduction, ledger credit, audit and outbox event committed in one local SQLite transaction.
-- Duplicate product lines are aggregated before stock validation.
-- Daily and monthly bill sales/cash summaries and low-stock reports.
-- Editable payment reminder drafts and offline activity history.
-- Sync endpoint configuration, outbox batch client, operation IDs, acknowledgement/retry handling and conflict capture. User can choose to retry the local mutation after reviewing a conflict.
-- Responsive navigation for narrow and wide layouts.
+- Customer records and searchable customer list.
+- Khata credit and payment entries; balances are calculated from the ledger.
+- Product catalogue, stock adjustments, and low-stock thresholds.
+- Billing with multiple products, partial payment, stock deduction, and optional customer credit.
+- Sales summaries, payment reminder drafts, and local audit history.
+- Local sync outbox with operation IDs, retry state, and conflict review UI.
+- Merchant registration/login UI and secure local storage for the session token.
+- Responsive navigation: navigation rail on wider screens and a compact five-item bottom bar on phones.
 
-## Important sync limitation
+## Architecture
 
-This repository currently contains the Flutter sync client and API contract only. A compatible authenticated server is still required. The server must enforce a unique operation ID in the same transaction as each mutation, implement version checks and return accepted/conflict operation IDs. Until that backend is deployed and configured, do not claim end-to-end cloud sync, server-side idempotency or automatic multi-device conflict resolution.
+- **Flutter:** Android-first client.
+- **Local database:** SQLite via sqflite; local data remains the working copy.
+- **Cloud API:** Cloudflare Worker in backend/worker.
+- **Cloud database:** Turso/libSQL.
+- **Authentication:** Worker registration/login endpoints issue a signed bearer token. The app stores it using Android secure storage.
 
-See [docs/SYNC_API_CONTRACT.md](docs/SYNC_API_CONTRACT.md) for the protocol and mandatory server guarantees.
+## Cloud setup is required
 
-## Run and verify
+The Worker source code and Turso migration are in this repository, but they are **not automatically deployed or configured** by building the APK.
+
+Before cloud registration/login or sync can work, an operator must:
+
+1. Create or identify a Turso database.
+2. Apply backend/worker/migrations/0001_initial.sql to that database.
+3. Configure the Cloudflare Worker secrets TURSO_DATABASE_URL, TURSO_AUTH_TOKEN, and JWT_SECRET.
+4. Deploy backend/worker with Wrangler.
+5. Enter the deployed Worker base URL in the app's Sync screen.
+
+See [backend/worker/README.md](backend/worker/README.md) for setup commands. Never commit real credentials or share them in chat.
+
+## Sync scope — important limitation
+
+The current Worker authenticates merchants and accepts batches into a merchant-scoped mutation inbox with idempotency receipts. It does **not** yet convert those queued mutations into queryable cloud customer, ledger, inventory, bill, or stock tables. It also does not provide downloading/snapshot sync to a second device or full version-based conflict resolution.
+
+Therefore:
+- Local SQLite remains the source of truth.
+- A successful batch acknowledgement is not proof that a second device can see the business records.
+- Do not rely on the cloud inbox as a complete backup.
+- Keep independent local backups and test with sample data until full replication is implemented.
+
+## Privacy and production readiness
+
+Customer phone numbers are currently stored as plain text in local SQLite. Database encryption, field-level protection, account recovery, email verification, production rate limiting, and complete multi-device sync still need work. Use sample data during development; do not treat this build as production-ready for sensitive merchant/customer records.
+
+## Development
 
 ```bash
 flutter pub get
@@ -32,16 +60,16 @@ flutter test
 flutter run
 ```
 
-GitHub Actions runs Flutter analysis and tests on pushes to `main` and pull requests.
+From backend/worker:
 
-## Data notes
+```bash
+npm install
+npm run dev
+npm run deploy
+```
 
-- Local database: `dhukaan.db`.
-- Monetary values are stored as integer paise.
-- Customer balance is derived from append-only ledger entries, not stored as a mutable balance field.
-- Customer phone numbers are currently stored as plain text in local SQLite. The API authenticates merchant sessions, but local database encryption and field-level privacy protections are not yet implemented. Avoid storing sensitive customer details until those protections are added.
-- Android platform runner should be built and tested using the target Flutter SDK before producing a release APK.
+GitHub Actions runs Flutter analysis, tests, and an Android debug APK build on pushes to main. The APK is uploaded as a workflow artifact; it is not automatically installed on a physical device.
 
 ## Branch policy
 
-Active implementation target: `main`.
+Active implementation branch: main.
