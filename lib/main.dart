@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import 'data/local_database.dart';
 import 'screens/inventory_page.dart';
 import 'screens/auth_page.dart';
+import 'screens/voice_notes_page.dart';
 import 'screens/billing_page.dart';
 import 'screens/audit_page.dart';
 import 'screens/reminders_page.dart';
@@ -184,6 +185,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       const RemindersPage(),
       const AuditPage(),
       const SyncPage(),
+      const VoiceNotesPage(),
     ];
     return Scaffold(
       appBar: AppBar(
@@ -219,6 +221,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                     NavigationRailDestination(icon: Icon(Icons.message_outlined), selectedIcon: Icon(Icons.message), label: Text('Reminders')),
                     NavigationRailDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: Text('Audit')),
                     NavigationRailDestination(icon: Icon(Icons.sync), selectedIcon: Icon(Icons.sync), label: Text('Sync')),
+                    NavigationRailDestination(icon: Icon(Icons.mic_none), selectedIcon: Icon(Icons.mic), label: Text('Voice notes')),
                   ],
                 ),
                 Expanded(child: pages[_tab]),
@@ -255,6 +258,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       (index: 6, title: 'Reminders', icon: Icons.message_outlined, subtitle: 'Prepare payment reminders'),
       (index: 7, title: 'Activity', icon: Icons.history, subtitle: 'Audit history'),
       (index: 8, title: 'Cloud sync', icon: Icons.sync, subtitle: 'Account and sync settings'),
+      (index: 9, title: 'Voice notes', icon: Icons.mic_none, subtitle: 'Kannada, Hindi and English speech to text'),
     ];
     await showModalBottomSheet<void>(
       context: context,
@@ -318,6 +322,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         _action(Icons.message_outlined, 'Payment reminders', 'Prepare editable customer messages', () => setState(() => _tab = 6)),
         _action(Icons.history, 'Activity history', 'Review saved business actions', () => setState(() => _tab = 7)),
         _action(Icons.sync, 'Cloud sync', 'Review pending changes and sync status', () => setState(() => _tab = 8)),
+        _action(Icons.mic_none, 'Voice notes', 'Dictate and save notes in Kannada, Hindi or English', () => setState(() => _tab = 9)),
         const SizedBox(height: 20),
         const Card(child: Padding(
           padding: EdgeInsets.all(16),
