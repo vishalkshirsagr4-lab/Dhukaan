@@ -62,11 +62,17 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _checkSession() async {
-    // Dhukaan requires an interactive sign-in on every fresh app launch.
-    // This clears only the saved authentication session; merchant-specific
-    // SQLite database files are not deleted or modified.
-    await SyncService.instance.signOut();
-    if (mounted) setState(() => _checking = false);
+    // Restore the saved session and its merchant-scoped SQLite database.
+    // Do not sign out on every app launch: that forces repeated logins.
+    try {
+      await SyncService.instance.refreshAuthState();
+    } catch (_) {
+      // A temporary database/platform failure must not erase credentials or
+      // local business data. Show sign-in and let the user retry later.
+      SyncService.instance.authState.value = false;
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   @override
