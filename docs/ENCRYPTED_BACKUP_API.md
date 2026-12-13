@@ -6,8 +6,8 @@ This is the server half of Dhukaan's end-to-end encrypted backup protocol.
 
 - `POST /backup/snapshot` stores one snapshot per authenticated merchant.
 - `GET /backup/snapshot` returns that merchant's latest snapshot.
-- The Worker validates the envelope shape and merchant identity, but does not decrypt it.
-- The database stores `ciphertext` `nonce` and format version only. Encryption keys must never be sent to the Worker.
+- The Node.js API validates the envelope shape and merchant identity, but does not decrypt it.
+- MongoDB stores `ciphertext`, `nonce`, and format version only. Encryption keys must never be sent to the API.
 - Snapshots are isolated by the authenticated merchant ID. A caller cannot select another merchant ID.
 
 ## Upload request
@@ -20,7 +20,7 @@ This is the server half of Dhukaan's end-to-end encrypted backup protocol.
 }
 ```
 
-Send with `Authorization: Bearer <token>` over HTTPS. The client must use a fresh random 96-bit nonce for every AES-GCM encryption with the same recovery key. The recovery key is generated on the client and is never uploaded or stored by the Worker.
+Send with `Authorization: Bearer <token>` over HTTPS. The client must use a fresh random 96-bit nonce for every AES-GCM encryption with the same recovery key. The recovery key is generated on the client and is never uploaded or stored by the API.
 
 ## Download response
 
@@ -47,4 +47,4 @@ A missing snapshot is returned as `{"snapshot":null}`. A client must authenticat
 
 ## Important security limitation
 
-The separate `POST /sync/batch` endpoint still stores mutation payload JSON in Turso. The current app's Backup & Sync screen does not call that endpoint, but the endpoint is not an end-to-end encrypted sync protocol. Do not send customer or other sensitive business data through it until it is redesigned to use encrypted operation envelopes.
+The separate `POST /sync/snapshot` endpoint can store customer and shop records in readable MongoDB collections after server-side and in-app opt-in. Those records are not end-to-end encrypted. The `/sync/batch` endpoint also stores submitted mutation payloads. Keep database access restricted and do not enable readable storage without informed user consent.

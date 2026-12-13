@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 
 import 'local_database.dart';
+import 'hash_chained_audit_log.dart';
 import 'sync_service.dart';
 
 enum EncryptedBootstrapResult { encryptedAvailable, uploadedLocal, legacyBackupAvailable, recoveryKeyRequired }
@@ -88,7 +89,7 @@ class EncryptedBackupService {
     }
     return {
       'format_version': 1,
-      'database_schema_version': 3,
+      'database_schema_version': 5,
       'created_at': DateTime.now().toUtc().toIso8601String(),
       'tables': tables,
     };
@@ -243,9 +244,10 @@ class EncryptedBackupService {
 
     final snapshot = jsonDecode(utf8.decode(clearText));
     if (snapshot is! Map || snapshot['format_version'] != 1 ||
-        ![2, 3].contains(snapshot['database_schema_version']) || snapshot['tables'] is! Map) {
+        ![2, 3, 4, 5].contains(snapshot['database_schema_version']) || snapshot['tables'] is! Map) {
       throw const FormatException('The decrypted backup is not a supported Dhukaan database snapshot.');
     }
+    final schemaVersion = snapshot['database_schema_version'] as int;
     final rawTables = Map<String, dynamic>.from(snapshot['tables'] as Map);
     // Version-2 backups predate voice notes; restore them with an empty table.
     rawTables.putIfAbsent('voice_notes', () => <Map<String, Object?>>[]);
@@ -274,6 +276,11 @@ class EncryptedBackupService {
           final row = Map<String, Object?>.from(raw as Map);
           await txn.insert(table, row, conflictAlgorithm: ConflictAlgorithm.abort);
         }
+      }
+      if (schemaVersion < 4) {
+        await HashChainedAuditLog.rebuild(txn);
+      } else if (!await HashChainedAuditLog.verifyIntegrity(txn)) {
+        throw const FormatException('Encrypted backup audit history failed its integrity check.');
       }
     });
     await _secure.write(key: await _keyNameForAccount(), value: recoveryKey.trim());

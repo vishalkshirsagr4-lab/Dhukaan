@@ -6,8 +6,7 @@
 
 - Flutter / Dart with Material 3
 - SQLite via sqflite for local-first business records
-- Cloudflare Workers for the authenticated REST API
-- Turso / libSQL for merchant accounts, mutation receipts and encrypted backup snapshots
+- Node.js REST API with MongoDB Atlas for merchant accounts, opted-in readable business records, mutation receipts and encrypted backups
 - Flutter Secure Storage for device access and backup recovery keys
 - GitHub Actions for analysis, tests and Android APK builds
 
@@ -15,18 +14,25 @@
 
 Dhukaan writes merchant operations to the on-device SQLite database. This allows core workflows to work without a network connection.
 
-The Cloudflare Worker exposes:
-- Email/password registration and login.
-- A `/health` endpoint that executes `SELECT 1` against Turso.
+The Node.js API exposes:
+- Merchant registration with full name, mobile number and password; login with mobile number and password (no OTP or email required).
+- A `/health` endpoint that pings MongoDB.
 - A protocol-v1 `/sync/batch` mutation inbox with idempotency receipts.
+- An opt-in `/sync/snapshot` endpoint that transactionally replaces the signed-in merchant's readable business collections.
 - Merchant-scoped encrypted snapshot upload and download at `/backup/snapshot`.
 - Read-only access to legacy plaintext backups at `/backup`; new plaintext backup writes are disabled.
 
-**Important sync limitation:** the current `/sync/batch` endpoint stores submitted mutation JSON in Turso and acknowledges accepted operation IDs. It is not yet a full bidirectional replication engine and does not apply those mutations to a normalized cloud copy of customers, products, bills or ledger entries. Do not describe a successful batch acknowledgement as complete multi-device synchronization. The payloads in this endpoint are not end-to-end encrypted; do not send real customer personal information through it until the sync design is upgraded.
+`/sync/snapshot` stores customers, ledger entries, products, stock movements, bills, bill items, audit records and voice notes in separate MongoDB collections. This path is off until both the server option `MONGODB_STORE_READABLE_DATA=true` and the user's in-app readable-sync consent are enabled. These records are **not encrypted in MongoDB**; database administrators can read them. It replaces that merchant's collection contents from one device's snapshot, so avoid simultaneous editing from multiple devices.
 
-## Encrypted cloud backup
+`/sync/batch` separately stores submitted mutation JSON and idempotency receipts; it is not a bidirectional replication engine. The client sends a full current snapshot to `/sync/snapshot` when the user chooses **Sync data & back up now**, then periodically after consent.
 
-The Flutter client can export the local business database, encrypt the snapshot with AES-256-GCM on the device, and upload ciphertext to the merchant-scoped `/backup/snapshot` endpoint. The recovery key is generated and stored on the device; it is not sent to the Worker.
+## Voice language support
+
+The voice assistant and voice notes support one selected speech locale per recording: English, Hindi, or Kannada, when exposed by the phone's speech-recognition service. Load the available languages and choose one before speaking. If Hindi or Kannada is missing, install/enable it in the device speech-input settings; language availability and recognition quality depend on that system service. The app does not download speech models itself.
+
+## Cloud storage and encrypted backup
+
+The Flutter client can export the local business database and upload an opted-in readable copy to merchant-scoped MongoDB collections. It can separately encrypt the snapshot with AES-256-GCM on-device and upload ciphertext to `/backup/snapshot`. The recovery key is generated and stored on the device; it is not sent to the API.
 
 - The first encrypted backup requires the user to save and confirm the recovery key.
 - Existing encrypted cloud backups are not overwritten from a device that lacks its original recovery key.
@@ -38,46 +44,33 @@ A backup is confirmed only when the app reports that the server saved it. Test r
 
 ## Database health check
 
-After deploying the Worker and applying migrations, open:
-
-`https://dhukaan-api.vishalkshirsagr4.workers.dev/health`
-
-A healthy response includes `"ok": true` and `"database": true`. This verifies that the deployed Worker can execute a simple query against Turso; it does not test registration, sync, backup upload or restore.
+After deploying the Node API, request `https://your-api-host.example/health` (replace the example host). A healthy response includes `"ok": true` and `"database": true`. This verifies MongoDB connectivity; separately test authentication, sync, and encrypted backup upload/restore.
 
 ## Backend setup
 
-From `backend/worker`:
+From `backend` (this is the recommended entry point):
 
 ```powershell
 npm install
+Copy-Item api\.env.example api\.env
+$env:MONGODB_URI = Read-Host "MongoDB Atlas connection string"
+$env:JWT_SECRET = Read-Host "Random secret (at least 32 characters)"
+$env:PORT = "3000"
+$env:MONGODB_STORE_READABLE_DATA = "true"
+npm start
 ```
 
-Apply all Turso migrations. Set credentials only in your local PowerShell session; never commit them:
+The API source and `.env.example` are in `backend/api`.
+Readable uploads require the server flag above and a separate consent confirmation in the app.
+
+For API verification, use a second terminal:
 
 ```powershell
-$env:TURSO_DATABASE_URL = Read-Host "Turso database URL"
-$secure = Read-Host "Turso auth token" -AsSecureString
-$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-try {
-  $env:TURSO_AUTH_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
-  npm run db:migrate
-} finally {
-  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
-  Remove-Item Env:TURSO_DATABASE_URL -ErrorAction SilentlyContinue
-  Remove-Item Env:TURSO_AUTH_TOKEN -ErrorAction SilentlyContinue
-}
+npm test
+Invoke-RestMethod http://localhost:3000/health
 ```
 
-Configure Worker secrets using Wrangler's prompts:
-
-```powershell
-npx wrangler secret put TURSO_DATABASE_URL
-npx wrangler secret put TURSO_AUTH_TOKEN
-npx wrangler secret put JWT_SECRET
-npm run deploy
-```
-
-Never paste secrets into chat or commit them to Git. After migration and deployment, verify the health endpoint above.
+Configure `MONGODB_URI`, `JWT_SECRET`, and `PORT` as secrets/environment variables in your Node host. Enable `MONGODB_STORE_READABLE_DATA=true` only if you intend to store business data in readable collections. `DEEPSEEK_API_KEY` is optional. Do not commit credentials. Existing Turso data is not automatically transferred; export/import it before decommissioning the old database.
 
 ## Local development
 
@@ -85,23 +78,33 @@ Never paste secrets into chat or commit them to Git. After migration and deploym
 flutter pub get
 flutter analyze
 flutter test
-flutter run --dart-define=DHUKAAN_API_BASE_URL=https://dhukaan-api.vishalkshirsagr4.workers.dev
+flutter run
 ```
 
-Build a release APK:
+The Android emulator defaults to a local API at `http://10.0.2.2:3000`. To use a deployed server, replace the example host with its HTTPS URL:
 
 ```powershell
-flutter build apk --release --dart-define=DHUKAAN_API_BASE_URL=https://dhukaan-api.vishalkshirsagr4.workers.dev
+flutter run --dart-define=DHUKAAN_API_BASE_URL=https://your-api-host.example
+flutter build apk --release --dart-define=DHUKAAN_API_BASE_URL=https://your-api-host.example
 ```
+
+For a USB-connected Android phone, keep one API process running from `backend`, then use ADB reverse forwarding and the phone-local loopback URL:
+
+```powershell
+adb reverse tcp:3000 tcp:3000
+flutter run --dart-define=DHUKAAN_API_BASE_URL=http://127.0.0.1:3000
+```
+
+For an installable debug APK, use the same `--dart-define` with `flutter build apk --debug`. Do not start a second API process while the first is running; `EADDRINUSE` means port 3000 is already occupied. Check `Invoke-RestMethod http://127.0.0.1:3000/health` before attempting another start.
 
 ## Current limitations / production checklist
 
-- Cloud backup is a whole-database snapshot, not row-level multi-device replication. Avoid concurrent editing of the same merchant account from multiple devices.
-- The current mutation inbox stores payload JSON as received. It is not an encrypted sync transport.
-- The account system does not yet provide email verification, password reset, MFA, refresh-token rotation or production-grade rate limiting.
+- Readable sync replaces the merchant's complete data snapshot; avoid concurrent editing of the same merchant account from multiple devices.
+- Readable MongoDB records contain customer and shop information in plaintext. Keep Atlas access restricted and enable this feature only with informed user consent.
+- The account system currently has no self-service password reset, MFA, refresh-token rotation or phone ownership verification. The API applies a baseline per-mobile limit of five authentication attempts per 15-minute window; this is not a substitute for a full abuse-control strategy.
 - The snapshot API has a request-size limit; larger shops need chunked or incremental backup support.
 - Local SQLite is not encrypted at rest. Use synthetic data for demos until local data protection and device security controls are improved.
-- The automated test suite must be expanded to cover SQLite migrations, transaction rollback, stock deduction, ledger calculations, API authentication and encrypted backup restore.
+- The backend route tests cover API authentication, sync, and backup endpoints. SQLite migrations, transaction rollback, stock deduction, ledger calculations, and client-side encrypted restore still need dedicated tests.
 
 ## Repository policy
 

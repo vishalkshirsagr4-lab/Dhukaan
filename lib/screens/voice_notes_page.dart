@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../data/local_database.dart';
@@ -17,6 +18,7 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
   List<Map<String, Object?>> _notes = [];
   String? _selectedLocale;
   bool _initialized = false;
+  bool _loadingLocales = false;
   bool _listening = false;
   bool _saving = false;
   bool _improving = false;
@@ -72,18 +74,36 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
     if (!mounted) return;
     setState(() {
       _locales = supported;
-      _selectedLocale ??= supported.firstWhere(
-        (locale) => locale.localeId.toLowerCase().startsWith('en'),
-        orElse: () => supported.first,
-      ).localeId;
       _initialized = true;
     });
   }
 
-  Future<void> _toggleListening() async {
-    setState(() => _error = null);
+  Future<void> _loadSpeechLanguages() async {
+    if (_initialized || _loadingLocales) return;
+    setState(() {
+      _loadingLocales = true;
+      _error = null;
+    });
     try {
       await _prepareSpeech();
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.toString().replaceFirst('Bad state: ', '');
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _loadingLocales = false);
+    }
+  }
+
+  Future<void> _toggleListening() async {
+    if (!_initialized) {
+      await _loadSpeechLanguages();
+      return;
+    }
+    setState(() => _error = null);
+    try {
       if (_listening) {
         await _speech.stop();
         if (mounted) setState(() => _listening = false);
@@ -148,11 +168,24 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
           'language_code': _selectedLocale!,
           'created_at': now,
         });
-        await txn.insert('audit_log', {
+        await LocalDatabase.instance.audit(
+          txn,
+          entityType: 'voice_note',
+          entityId: id,
+          action: 'created',
+          details: 'Voice transcript saved',
+          createdAt: now,
+        );
+        await txn.insert('sync_queue', {
+          'operation_id': LocalDatabase.instance.newOperationId(),
           'entity_type': 'voice_note',
-          'entity_id': id,
-          'action': 'created',
-          'details': 'Voice transcript saved',
+          'entity_id': '$id',
+          'operation': 'create',
+          'payload_json': jsonEncode({
+            'id': id,
+            'transcript': transcript,
+            'language_code': _selectedLocale!,
+          }),
           'created_at': now,
         });
       });
@@ -194,17 +227,41 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_locales.isEmpty)
-                    const Text('Available speech languages are detected when you first tap the microphone.')
-                  else
+                    OutlinedButton.icon(
+                      onPressed:
+                          _loadingLocales ? null : _loadSpeechLanguages,
+                      icon: _loadingLocales
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.language),
+                      label: Text(
+                        _loadingLocales
+                            ? 'Loading speech languages…'
+                            : 'Load speech languages',
+                      ),
+                    )
+                  else ...[
                     DropdownButtonFormField<String>(
                       value: _selectedLocale,
-                      decoration: const InputDecoration(labelText: 'Speech language'),
+                      decoration: const InputDecoration(
+                        labelText: 'Speech language',
+                        hintText: 'Choose a language',
+                      ),
                       items: _locales.map((locale) => DropdownMenuItem(
                         value: locale.localeId,
                         child: Text(_languageLabel(locale.localeId)),
                       )).toList(),
                       onChanged: _listening ? null : (value) => setState(() => _selectedLocale = value),
                     ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Only languages available in your phone speech service are listed. Add Hindi or Kannada in phone speech settings if missing.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   TextField(
                     controller: _draft,
@@ -218,7 +275,11 @@ class _VoiceNotesPageState extends State<VoiceNotesPage> {
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
-                    onPressed: _toggleListening,
+                    onPressed: !_initialized ||
+                            _selectedLocale == null ||
+                            _loadingLocales
+                        ? null
+                        : _toggleListening,
                     icon: Icon(_listening ? Icons.stop_circle_outlined : Icons.mic_none_rounded),
                     label: Text(_listening ? 'Stop listening' : 'Start speaking'),
                   ),

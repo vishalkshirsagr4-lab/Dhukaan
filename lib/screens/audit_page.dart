@@ -16,31 +16,79 @@ class _AuditPageState extends State<AuditPage> {
     if (!mounted) return;
     setState(() { rows = result; loading = false; });
   }
+
+  Future<void> verify() async {
+    try {
+      final valid = await LocalDatabase.instance.verifyAuditIntegrity();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(valid
+            ? 'Audit chain verified. No changes were detected.'
+            : 'Tampering detected: the audit chain is invalid.'),
+        backgroundColor: valid ? Colors.green.shade700 : Colors.red.shade700,
+      ));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not verify audit chain: $error')),
+      );
+    }
+  }
+
+  Widget _header() => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+        child: Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Tamper-evident audit history',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: verify,
+              icon: const Icon(Icons.verified_outlined),
+              label: const Text('Verify'),
+            ),
+          ],
+        ),
+      );
+
   @override Widget build(BuildContext context) {
     return Scaffold(
       body: loading ? const Center(child: CircularProgressIndicator()) : RefreshIndicator(
         onRefresh: load,
-        child: rows.isEmpty
-          ? ListView(children: const [SizedBox(height: 220), Center(child: Text('No activity recorded yet.'))])
-          : ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: rows.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 6),
-              itemBuilder: (context, index) {
-                final row = rows[index];
+        child: ListView(
+          children: [
+            _header(),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Text('Hash chaining detects edits to saved entries; it cannot prevent someone with full database access from rewriting the entire chain.'),
+            ),
+            if (rows.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 100),
+                child: Center(child: Text('No activity recorded yet.')),
+              )
+            else
+              ...rows.map((row) {
                 final date = DateTime.tryParse(row['created_at'] as String);
                 final title = '${row['entity_type']} • ${row['action']}';
                 final detail = row['details'] as String;
                 final timestamp = date == null ? '' : DateFormat('dd MMM yyyy, hh:mm a').format(date);
-                return Card(child: ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.history)),
-                  title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('$detail\n$timestamp'),
-                  isThreeLine: true,
-                  trailing: Text('#${row['entity_id']}'),
-                ));
-              },
-            ),
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+                  child: Card(child: ListTile(
+                    leading: const CircleAvatar(child: Icon(Icons.history)),
+                    title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text('$detail\n$timestamp'),
+                    isThreeLine: true,
+                    trailing: Text('#${row['entity_id']}'),
+                  )),
+                );
+              }),
+          ],
+        ),
       ),
     );
   }

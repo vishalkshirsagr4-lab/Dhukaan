@@ -9,11 +9,11 @@ class DeepSeekService {
   static const _secure = FlutterSecureStorage();
   static const _apiBaseUrl = String.fromEnvironment(
     'DHUKAAN_API_BASE_URL',
-    defaultValue: 'https://dhukaan-api.vishalkshirsagr4.workers.dev',
+    defaultValue: 'http://10.0.2.2:3000',
   );
 
   /// Sends text only after the user explicitly chooses AI assistance.
-  /// The DeepSeek credential remains on the Cloudflare Worker.
+  /// The DeepSeek credential remains on the server.
   Future<String> improveTranscript({
     required String text,
     required String language,

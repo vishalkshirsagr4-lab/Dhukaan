@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/local_database.dart';
 import '../data/sync_service.dart';
 import '../data/encrypted_backup_service.dart';
+import 'conflict_resolution_screen.dart';
 
 class SyncPage extends StatefulWidget {
   const SyncPage({super.key});
@@ -19,6 +22,7 @@ class _SyncPageState extends State<SyncPage> {
   bool running = false;
   bool register = true;
   bool authenticated = false;
+  bool readableSyncEnabled = false;
   List<Map<String, Object?>> pending = [];
   List<Map<String, Object?>> conflicts = [];
   String? endpoint;
@@ -41,7 +45,7 @@ class _SyncPageState extends State<SyncPage> {
     try {
       final db = await LocalDatabase.instance.database;
       final savedEndpoint = await SyncService.instance.endpoint() ??
-          'https://dhukaan-api.vishalkshirsagr4.workers.dev';
+          'http://10.0.2.2:3000';
       final p = await db.query(
         'sync_queue',
         where: "status!='synced'",
@@ -55,12 +59,14 @@ class _SyncPageState extends State<SyncPage> {
         limit: 100,
       );
       final auth = await SyncService.instance.isAuthenticated;
+      final readable = auth && await SyncService.instance.readableCloudSyncEnabled;
       if (!mounted) return;
       setState(() {
         endpoint = savedEndpoint;
         pending = p;
         conflicts = c;
         authenticated = auth;
+        readableSyncEnabled = readable;
         loading = false;
       });
     } catch (error) {
@@ -131,6 +137,12 @@ class _SyncPageState extends State<SyncPage> {
       message('Cloud backup is not configured in this app build.');
       return;
     }
+    if (!readableSyncEnabled) {
+      final allowed = await _confirmReadableCloudStorage();
+      if (!allowed) return;
+      await SyncService.instance.enableReadableCloudSync();
+      if (mounted) setState(() => readableSyncEnabled = true);
+    }
     setState(() => running = true);
     try {
       // Check the cloud first. Never generate a new key when an encrypted
@@ -155,8 +167,10 @@ class _SyncPageState extends State<SyncPage> {
         }
       }
 
+      await SyncService.instance.uploadReadableSnapshot();
+      await SyncService.instance.syncNow();
       await EncryptedBackupService.instance.uploadSnapshot();
-      message('Encrypted backup saved successfully.');
+      message('Shop records synced to MongoDB and encrypted backup saved.');
     } catch (error) {
       message(error.toString().replaceFirst('Bad state: ', ''));
     } finally {
@@ -165,6 +179,29 @@ class _SyncPageState extends State<SyncPage> {
         await refresh();
       }
     }
+  }
+
+  Future<bool> _confirmReadableCloudStorage() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Allow readable MongoDB storage?'),
+        content: const Text(
+          'This sends customer names and phone numbers, ledger entries, products, stock, bills, audit records and voice notes to MongoDB as readable records. Database administrators can read this information. Continue only if you accept this.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Allow readable sync'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
   }
 
   Future<bool> _showRecoveryKey(String key) async {
@@ -273,39 +310,33 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Future<void> inspectConflict(Map<String, Object?> conflict) async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Backup item needs review'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              'ON THIS DEVICE\n${conflict['local_json']}\n\nCLOUD COPY\n${conflict['remote_json']}',
-            ),
+    try {
+      final local = jsonDecode(conflict['local_json'] as String);
+      final server = jsonDecode(conflict['remote_json'] as String);
+      if (local is! Map || server is! Map) {
+        throw const FormatException('Conflict data must be JSON objects.');
+      }
+      final serverData = Map<String, Object?>.from(server);
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ConflictResolutionScreen(
+            localData: Map<String, Object?>.from(local),
+            serverData: serverData,
+            canKeepServer: false,
+            onKeepDevice: () async {
+              await SyncService.instance.keepLocalAndRetry(conflict['id'] as int);
+              await refresh();
+              message('Local change queued to retry.');
+            },
+            onKeepServer: () async {
+              throw StateError('The API does not provide an authoritative server record.');
+            },
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await SyncService.instance.keepLocalAndRetry(conflict['id'] as int);
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-                await refresh();
-                message('Local change queued to retry.');
-              } catch (error) {
-                message(error.toString());
-              }
-            },
-            child: const Text('Keep this device copy'),
-          ),
-        ],
-      ),
-    );
+      );
+    } catch (error) {
+      message('Could not open conflict review: $error');
+    }
   }
 
   @override
@@ -338,12 +369,40 @@ class _SyncPageState extends State<SyncPage> {
                   : 'Saved safely on this device',
               subtitle: cloudReady
                   ? (authenticated
-                      ? 'Your account is connected. Encrypted backup is available after you save a recovery key.'
+                      ? 'Your account is connected. Sync data & back up now once; after setup, changes sync when internet reconnects while the app is open.'
                       : 'Sign in to enable account-based backup.')
                   : 'Your customers, khata, stock and bills continue working offline. Cloud backup will appear here when enabled for this app.',
               color: cloudReady ? const Color(0xFF146B55) : const Color(0xFF64748B),
             ),
             const SizedBox(height: 14),
+            if (authenticated)
+              Card(
+                child: ListTile(
+                  leading: Icon(
+                    readableSyncEnabled ? Icons.storage_rounded : Icons.lock_outline_rounded,
+                  ),
+                  title: const Text('Readable MongoDB collections'),
+                  subtitle: Text(
+                    readableSyncEnabled
+                        ? 'Enabled. Shop records sync as readable documents when internet is available.'
+                        : 'Off. Sync data & back up now will ask before uploading readable customer and shop data.',
+                  ),
+                  trailing: readableSyncEnabled
+                      ? TextButton(
+                          onPressed: running
+                              ? null
+                              : () async {
+                                  await SyncService.instance.disableReadableCloudSync();
+                                  if (!mounted) return;
+                                  setState(() => readableSyncEnabled = false);
+                                  message('Future readable uploads stopped. Existing MongoDB records were not deleted.');
+                                },
+                          child: const Text('Turn off'),
+                        )
+                      : null,
+                ),
+              ),
+            if (authenticated) const SizedBox(height: 14),
             if (!authenticated && cloudReady) ...[
               Card(
                 child: Padding(
@@ -437,7 +496,7 @@ class _SyncPageState extends State<SyncPage> {
                 icon: running
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.sync_rounded),
-                label: Text(running ? 'Backing up…' : 'Back up now'),
+                label: Text(running ? 'Syncing…' : 'Sync data & back up now'),
               ),
             ),
             if (authenticated) ...[
@@ -465,7 +524,10 @@ class _SyncPageState extends State<SyncPage> {
                     child: ListTile(
                       leading: const Icon(Icons.schedule_rounded),
                       title: Text('${item['entity_type']} · ${item['operation']}'),
-                      subtitle: Text('Status: ${item['status']} · Attempts: ${item['attempts']}'),
+                      subtitle: Text(
+                        'Status: ${item['status']} · Attempts: ${item['attempts']}'
+                        '${item['last_error'] == null ? '' : '\nLast error: ${item['last_error']}'}',
+                      ),
                     ),
                   )),
             if (conflicts.isNotEmpty) ...[

@@ -21,12 +21,22 @@ class SyncResult {
   final int failed;
 }
 
+Duration syncRetryDelay(int retryNumber) {
+  if (retryNumber <= 0) {
+    throw ArgumentError.value(retryNumber, 'retryNumber', 'Must be positive.');
+  }
+  final exponent = retryNumber > 3 ? 3 : retryNumber;
+  return Duration(seconds: 1 << exponent);
+}
+
 class SyncService {
   SyncService._();
   static final instance = SyncService._();
   final local = LocalDatabase.instance;
   static const _secure = FlutterSecureStorage();
   final ValueNotifier<bool> authState = ValueNotifier<bool>(false);
+  Future<SyncResult>? _syncInProgress;
+  Future<Map<String, dynamic>>? _snapshotUploadInProgress;
 
   Future<void> refreshAuthState() async {
     final token = await _secure.read(key: 'dhukaan_access_token');
@@ -50,7 +60,7 @@ class SyncService {
   }
   static const _apiBaseUrl = String.fromEnvironment(
     'DHUKAAN_API_BASE_URL',
-    defaultValue: 'https://dhukaan-api.vishalkshirsagr4.workers.dev',
+    defaultValue: 'http://10.0.2.2:3000',
   );
 
   Future<bool> get isAuthenticated async =>
@@ -68,6 +78,81 @@ class SyncService {
     );
     if (rows.isEmpty) return null;
     return (rows.first['value'] as String).replaceFirst(RegExp(r'/+$'), '');
+  }
+
+  Future<String> _readableSyncConsentKey() async {
+    final rawProfile = await _secure.read(key: 'dhukaan_merchant_profile');
+    if (rawProfile == null) throw StateError('Sign in before enabling readable cloud sync.');
+    final profile = jsonDecode(rawProfile);
+    if (profile is! Map<String, dynamic> || profile['id'] is! num) {
+      throw StateError('The saved merchant profile is invalid.');
+    }
+    return 'dhukaan_readable_cloud_sync_${(profile['id'] as num).toInt()}';
+  }
+
+  Future<bool> get readableCloudSyncEnabled async =>
+      await _secure.read(key: await _readableSyncConsentKey()) == 'true';
+
+  Future<void> enableReadableCloudSync() async {
+    await _secure.write(key: await _readableSyncConsentKey(), value: 'true');
+  }
+
+  Future<void> disableReadableCloudSync() async {
+    await _secure.delete(key: await _readableSyncConsentKey());
+  }
+
+  Future<void> _markForRetry(
+    Database db,
+    List<Map<String, Object?>> pending,
+    String error,
+  ) async {
+    await db.transaction((txn) async {
+      for (final row in pending) {
+        await txn.rawUpdate(
+          "UPDATE sync_queue SET attempts=attempts+1,status='retry',last_error=? WHERE operation_id=?",
+          [error, row['operation_id']],
+        );
+      }
+    });
+  }
+
+  Future<Map<String, dynamic>> uploadReadableSnapshot() {
+    final active = _snapshotUploadInProgress;
+    if (active != null) return active;
+    final upload = _uploadReadableSnapshot();
+    _snapshotUploadInProgress = upload;
+    return upload.whenComplete(() {
+      if (identical(_snapshotUploadInProgress, upload)) {
+        _snapshotUploadInProgress = null;
+      }
+    });
+  }
+
+  Future<Map<String, dynamic>> _uploadReadableSnapshot() async {
+    if (!await readableCloudSyncEnabled) {
+      throw StateError('Enable readable cloud storage before syncing business records.');
+    }
+    final base = await endpoint();
+    if (base == null || base.isEmpty) throw StateError('Cloud sync is not configured.');
+    final token = await _secure.read(key: 'dhukaan_access_token');
+    if (token == null || token.isEmpty) throw StateError('Sign in before syncing.');
+    final snapshot = await local.exportCloudSnapshot();
+    final response = await http.post(
+      Uri.parse(base).resolve('/sync/snapshot'),
+      headers: {
+        'content-type': 'application/json',
+        'authorization': 'Bearer $token',
+      },
+      body: jsonEncode(snapshot),
+    ).timeout(const Duration(seconds: 45));
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid readable sync response.');
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError(decoded['error']?.toString() ?? 'Readable cloud sync failed.');
+    }
+    return decoded;
   }
 
   Future<void> authenticate({
@@ -164,7 +249,19 @@ class SyncService {
     });
   }
 
-  Future<SyncResult> syncNow() async {
+  Future<SyncResult> syncNow() => processQueue();
+
+  Future<SyncResult> processQueue() {
+    final active = _syncInProgress;
+    if (active != null) return active;
+    final sync = _syncPendingChanges();
+    _syncInProgress = sync;
+    return sync.whenComplete(() {
+      if (identical(_syncInProgress, sync)) _syncInProgress = null;
+    });
+  }
+
+  Future<SyncResult> _syncPendingChanges() async {
     final base = await endpoint();
     if (base == null) throw StateError('Cloud sync is not configured.');
     final token = await _secure.read(key: 'dhukaan_access_token');
@@ -192,25 +289,33 @@ class SyncService {
       'created_at': row['created_at'],
     }).toList();
 
-    final response = await http.post(
-      Uri.parse(base).resolve('/sync/batch'),
-      headers: {
-        'content-type': 'application/json',
-        'authorization': 'Bearer $token',
-      },
-      body: jsonEncode({'protocol_version': 1, 'operations': operations}),
-    ).timeout(const Duration(seconds: 30));
+    http.Response response;
+    for (var retry = 0; ; retry++) {
+      try {
+        response = await http.post(
+          Uri.parse(base).resolve('/sync/batch'),
+          headers: {
+            'content-type': 'application/json',
+            'authorization': 'Bearer $token',
+          },
+          body: jsonEncode({'protocol_version': 1, 'operations': operations}),
+        ).timeout(const Duration(seconds: 30));
+      } catch (error) {
+        await _markForRetry(db, pending, error.toString());
+        if (retry >= 3) throw StateError('Sync request failed: $error');
+        await Future<void>.delayed(syncRetryDelay(retry + 1));
+        continue;
+      }
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      await db.transaction((txn) async {
-        for (final row in pending) {
-          await txn.rawUpdate(
-            "UPDATE sync_queue SET attempts=attempts+1,status='retry',last_error=? WHERE operation_id=?",
-            ['HTTP ${response.statusCode}', row['operation_id']],
-          );
-        }
-      });
-      throw StateError('Sync server returned HTTP ${response.statusCode}.');
+      if (response.statusCode >= 200 && response.statusCode < 300) break;
+      await _markForRetry(db, pending, 'HTTP ${response.statusCode}');
+      final retryable = response.statusCode == 408 ||
+          response.statusCode == 429 ||
+          response.statusCode >= 500;
+      if (!retryable || retry >= 3) {
+        throw StateError('Sync server returned HTTP ${response.statusCode}.');
+      }
+      await Future<void>.delayed(syncRetryDelay(retry + 1));
     }
 
     final decoded = jsonDecode(response.body);

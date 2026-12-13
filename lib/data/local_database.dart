@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+import 'hash_chained_audit_log.dart';
 
 /// Local-first storage. Business changes and their outbox events are designed
 /// to be committed in the same SQLite transaction.
@@ -10,6 +13,9 @@ class LocalDatabase {
   static final LocalDatabase instance = LocalDatabase._();
   Database? _database;
   int? _merchantScope;
+  final _uuid = const Uuid();
+
+  String newOperationId() => _uuid.v4();
 
   /// Switch to an isolated SQLite file for the authenticated merchant.
   /// The pre-account dhukaan.db is claimed by the first account on this device
@@ -45,12 +51,14 @@ class LocalDatabase {
     final root = await getDatabasesPath();
     _database = await openDatabase(
       p.join(root, _merchantScope == null ? 'dhukaan.db' : 'dhukaan_merchant_${_merchantScope!}.db'),
-      version: 3,
+      version: 5,
       onConfigure: (db) async => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async => _createSchema(db),
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _upgradeToV2(db);
         if (oldVersion < 3) await _upgradeToV3(db);
+        if (oldVersion < 4) await _upgradeToV4(db);
+        if (oldVersion < 5) await _upgradeToV5(db);
       },
     );
     return _database!;
@@ -72,7 +80,8 @@ class LocalDatabase {
     await db.execute('''CREATE TABLE audit_log(
       id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
       entity_id INTEGER NOT NULL, action TEXT NOT NULL, details TEXT NOT NULL,
-      before_json TEXT, after_json TEXT, created_at TEXT NOT NULL)''');
+      before_json TEXT, after_json TEXT, created_at TEXT NOT NULL,
+      previous_hash TEXT NOT NULL DEFAULT '', current_hash TEXT NOT NULL DEFAULT '')''');
     await _createFeatureTables(db);
   }
 
@@ -89,6 +98,20 @@ class LocalDatabase {
       language_code TEXT NOT NULL,
       created_at TEXT NOT NULL)''');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_voice_notes_created ON voice_notes(created_at DESC)');
+  }
+
+  Future<void> _upgradeToV4(DatabaseExecutor db) async {
+    await db.execute("ALTER TABLE audit_log ADD COLUMN previous_hash TEXT NOT NULL DEFAULT ''");
+    await db.execute("ALTER TABLE audit_log ADD COLUMN current_hash TEXT NOT NULL DEFAULT ''");
+    await HashChainedAuditLog.rebuild(db);
+  }
+
+  Future<void> _upgradeToV5(DatabaseExecutor db) async {
+    final columns = await db.rawQuery('PRAGMA table_info(bills)');
+    if (columns.any((column) => column['name'] == 'discount_paise')) return;
+    await db.execute(
+      'ALTER TABLE bills ADD COLUMN discount_paise INTEGER NOT NULL DEFAULT 0',
+    );
   }
 
   Future<void> _createFeatureTables(DatabaseExecutor db) async {
@@ -108,6 +131,7 @@ class LocalDatabase {
     await db.execute('''CREATE TABLE IF NOT EXISTS bills(
       id INTEGER PRIMARY KEY AUTOINCREMENT, bill_uid TEXT NOT NULL UNIQUE,
       customer_id INTEGER, subtotal_paise INTEGER NOT NULL,
+      discount_paise INTEGER NOT NULL DEFAULT 0,
       paid_paise INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       FOREIGN KEY(customer_id) REFERENCES customers(id))''');
@@ -222,6 +246,14 @@ class LocalDatabase {
           );
         }
       }
+      final auditRows = await txn.query('audit_log');
+      if (HashChainedAuditLog.containsAnyHash(auditRows)) {
+        if (!await HashChainedAuditLog.verifyIntegrity(txn)) {
+          throw const FormatException('Cloud audit history failed its integrity check.');
+        }
+      } else {
+        await HashChainedAuditLog.rebuild(txn);
+      }
       // Pending operations belong to the previous local copy, not the restored snapshot.
       await txn.delete('sync_queue');
       await txn.delete('sync_conflicts');
@@ -246,12 +278,18 @@ class LocalDatabase {
     Map<String, Object?>? before, Map<String, Object?>? after,
     required String createdAt,
   }) async {
-    await txn.insert('audit_log', {
-      'entity_type': entityType, 'entity_id': entityId,
-      'action': action, 'details': details,
-      'before_json': before == null ? null : jsonEncode(before),
-      'after_json': after == null ? null : jsonEncode(after),
-      'created_at': createdAt,
-    });
+    await HashChainedAuditLog.append(
+      txn,
+      entityType: entityType,
+      entityId: entityId,
+      action: action,
+      details: details,
+      beforeJson: before == null ? null : jsonEncode(before),
+      afterJson: after == null ? null : jsonEncode(after),
+      createdAt: createdAt,
+    );
   }
+
+  Future<bool> verifyAuditIntegrity() async =>
+      HashChainedAuditLog.verifyIntegrity(await database);
 }

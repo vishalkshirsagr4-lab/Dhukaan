@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data/sync_service.dart';
 
-/// Merchant sign-up and sign-in screen.
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key});
 
@@ -22,7 +21,7 @@ class _AuthPageState extends State<AuthPage> {
 
   static const _api = String.fromEnvironment(
     'DHUKAAN_API_BASE_URL',
-    defaultValue: 'https://dhukaan-api.vishalkshirsagr4.workers.dev',
+    defaultValue: 'http://10.0.2.2:3000',
   );
 
   @override
@@ -35,13 +34,12 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> _submit() async {
-    final name = _name.text.trim();
+    final name = _name.text.trim().replaceAll(RegExp(r'\s+'), ' ');
     final mobile = _mobile.text.replaceAll(RegExp(r'\D'), '');
     final password = _password.text;
-    final confirmPassword = _confirmPassword.text;
 
     if (_register && name.length < 2) {
-      setState(() => _error = 'Enter your full name.');
+      setState(() => _error = 'Enter your full name (at least 2 characters).');
       return;
     }
     if (!RegExp(r'^\d{10}$').hasMatch(mobile)) {
@@ -54,7 +52,7 @@ class _AuthPageState extends State<AuthPage> {
           : 'Enter your password (maximum 128 characters).');
       return;
     }
-    if (_register && confirmPassword != password) {
+    if (_register && password != _confirmPassword.text) {
       setState(() => _error = 'Passwords do not match.');
       return;
     }
@@ -68,13 +66,43 @@ class _AuthPageState extends State<AuthPage> {
         register: _register,
         name: name,
       );
-      // AuthGate observes SyncService.authState and opens the dashboard.
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.toString().replaceFirst('Bad state: ', ''));
+      final message = error.toString()
+          .replaceFirst('Bad state: ', '')
+          .replaceFirst('Exception: ', '');
+      final lowerMessage = message.toLowerCase();
+      final friendlyMessage = message.contains('SocketException')
+          ? 'Could not connect. Check your internet connection and try again.'
+          : message.contains('TimeoutException')
+              ? 'The server took too long to respond. Please try again.'
+              : lowerMessage.contains('email')
+                  ? (_register
+                      ? 'Dhukaan registration uses your 10-digit mobile number, not email. Please check your mobile number and try again. If this message continues, the app server needs updating.'
+                      : 'Sign in with the 10-digit mobile number registered with your shop.')
+                  : message;
+      setState(() => _error = friendlyMessage);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _showPasswordHelp() async {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Forgot password?'),
+        content: const Text(
+          'Self-service password recovery is not enabled yet. Contact the Dhukaan app administrator for account recovery. Never share your current password or verification codes.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -90,8 +118,18 @@ class _AuthPageState extends State<AuthPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.storefront_rounded, size: 54, color: Color(0xFF146B55)),
-                  const SizedBox(height: 12),
+                  Container(
+                    width: 88,
+                    height: 88,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE5F2ED),
+                      borderRadius: BorderRadius.circular(26),
+                    ),
+                    child: const Icon(Icons.storefront_rounded,
+                      size: 54, color: Color(0xFF146B55)),
+                  ),
+                  const SizedBox(height: 16),
                   Text('Dhukaan', textAlign: TextAlign.center,
                     style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w900)),
                   const SizedBox(height: 6),
@@ -103,9 +141,12 @@ class _AuthPageState extends State<AuthPage> {
                       controller: _name,
                       textCapitalization: TextCapitalization.words,
                       autofillHints: const [AutofillHints.name],
+                      textInputAction: TextInputAction.next,
+                      maxLength: 80,
                       decoration: const InputDecoration(
                         labelText: 'Full name *',
                         prefixIcon: Icon(Icons.person_outline),
+                        counterText: '',
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -114,6 +155,7 @@ class _AuthPageState extends State<AuthPage> {
                     controller: _mobile,
                     keyboardType: TextInputType.phone,
                     autofillHints: const [AutofillHints.telephoneNumber],
+                    textInputAction: TextInputAction.next,
                     maxLength: 10,
                     decoration: const InputDecoration(
                       labelText: 'Mobile number *',
@@ -129,41 +171,43 @@ class _AuthPageState extends State<AuthPage> {
                     autofillHints: _register
                         ? const [AutofillHints.newPassword]
                         : const [AutofillHints.password],
+                    textInputAction: _register ? TextInputAction.next : TextInputAction.done,
                     decoration: InputDecoration(
                       labelText: 'Password *',
-                      helperText: _register ? 'Use at least 10 characters.' : null,
+                      helperText: _register ? 'Use 10â€“128 characters.' : null,
                       prefixIcon: const Icon(Icons.lock_outline),
                       suffixIcon: IconButton(
-                        tooltip: _showPassword ? 'Hide password' : 'Show password',
                         onPressed: () => setState(() => _showPassword = !_showPassword),
-                        icon: Icon(_showPassword ? Icons.visibility : Icons.visibility_off),
+                        icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
                       ),
                     ),
-                    maxLength: 128,
-                    onChanged: (_) { if (_error != null) setState(() => _error = null); },
-                    onSubmitted: (_) => _busy ? null : _submit(),
+                    onSubmitted: (_) { if (!_register && !_busy) _submit(); },
                   ),
                   if (_register) ...[
                     const SizedBox(height: 14),
                     TextField(
                       controller: _confirmPassword,
                       obscureText: !_showConfirmPassword,
-                      autofillHints: const [AutofillHints.newPassword],
-                      maxLength: 128,
+                      textInputAction: TextInputAction.done,
                       decoration: InputDecoration(
                         labelText: 'Confirm password *',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        counterText: '',
+                        prefixIcon: const Icon(Icons.lock_reset_outlined),
                         suffixIcon: IconButton(
-                          tooltip: _showConfirmPassword ? 'Hide confirm password' : 'Show confirm password',
                           onPressed: () => setState(() => _showConfirmPassword = !_showConfirmPassword),
-                          icon: Icon(_showConfirmPassword ? Icons.visibility : Icons.visibility_off),
+                          icon: Icon(_showConfirmPassword ? Icons.visibility_off : Icons.visibility),
                         ),
                       ),
-                      onChanged: (_) { if (_error != null) setState(() => _error = null); },
-                      onSubmitted: (_) => _busy ? null : _submit(),
+                      onSubmitted: (_) { if (!_busy) _submit(); },
                     ),
                   ],
+                  if (!_register)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _busy ? null : _showPasswordHelp,
+                        child: const Text('Forgot password?'),
+                      ),
+                    ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
@@ -184,9 +228,8 @@ class _AuthPageState extends State<AuthPage> {
                     onPressed: _busy ? null : () => setState(() {
                       _register = !_register;
                       _error = null;
+                      _password.clear();
                       _confirmPassword.clear();
-                      _showPassword = false;
-                      _showConfirmPassword = false;
                     }),
                     child: Text(_register
                         ? 'Already have an account? Sign in'
@@ -194,7 +237,7 @@ class _AuthPageState extends State<AuthPage> {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Your shop records are saved locally. Cloud backup and sync require an internet connection.',
+                    'Your shop records stay on this device. Cloud backup and sync need an internet connection.',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
@@ -207,3 +250,6 @@ class _AuthPageState extends State<AuthPage> {
     );
   }
 }
+
+
+

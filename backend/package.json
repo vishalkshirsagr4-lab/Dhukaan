@@ -1,0 +1,12 @@
+{
+  "name": "dhukaan-backend",
+  "private": true,
+  "workspaces": [
+    "api"
+  ],
+  "scripts": {
+    "start": "npm run start --workspace=dhukaan-api",
+    "dev": "npm run dev --workspace=dhukaan-api",
+    "test": "npm run test --workspace=dhukaan-api"
+  }
+}

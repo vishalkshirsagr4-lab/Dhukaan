@@ -14,7 +14,7 @@ class CloudBackupService {
   static const _secure = FlutterSecureStorage();
   static const _apiBaseUrl = String.fromEnvironment(
     'DHUKAAN_API_BASE_URL',
-    defaultValue: 'https://dhukaan-api.vishalkshirsagr4.workers.dev',
+    defaultValue: 'http://10.0.2.2:3000',
   );
 
   Uri _uri(String path) => Uri.parse(_apiBaseUrl).resolve(path);
